@@ -19,14 +19,21 @@ It never clicks or plays for you. It only shows information and reminders.
 
 ## Play styles
 
-All three follow the OSRS Wiki's basic route (zig-zag down the two east columns, down and back up
-the south-east, then up the middle). Fewer plants means more slack between waterings.
+Every route is from the OSRS Wiki's Tithe Farm strategy tile markers.
 
-| Style | Plants | Effort |
+| Style | Plants | What it is |
 |---|---|---|
-| **Chill** | 8-12 (you pick) | Low. Lots of time between waterings. Tithe Farm has no true AFK method, this is the closest. |
-| **Steady** | 20, or 16 with the wiki's cutoff | Moderate. Plant + water every patch, water them twice more, harvest, deposit, refill. |
-| **Fertiliser** | 10 | Gricoller's fertiliser doubles growth speed, so laps take under 2 minutes. |
+| **Chill** | 8-12 | Low effort on the basic route. Tithe Farm has no true AFK method, this is the closest. |
+| **Steady** | 20 (or 16) | The wiki's basic method: plant + water, water, water, harvest, deposit, refill. |
+| **Fertiliser** | 10 | Plant, water, then use Gricoller's fertiliser on each plant. Laps take under 2 minutes. |
+| **Combo 20** | 20 | Harvest, replant and water each patch in one visit, round and round. ~107 points/hr. |
+| **23x** | 23 | No tick tricks or precise clicking. 9 cans. |
+| **24x** | 24 | The 25x4 route without the lone patch, practice for 25x4. 10 cans. |
+| **25x easy** | 25 | No manual watering or tile markers; plants 18, 19, 22 and 23 from the side. 10+ cans. |
+| **25x4** | 25 | Max XP and points: ~115k XP/hr and ~110 points/hr with Logavano. 10 cans. |
+| **25x recursive** | 25 | Repeats every lap with no correction clicks. 10 cans. |
+| **24x combo** | 24 | Combo on the centre three columns. Needs near-perfect play. |
+| **Staggered** | 24 | Experimental: 6 groups of 4, each planted a stage apart, so it's steady and never-ending. No breaks. |
 
 ## Features
 
@@ -34,6 +41,8 @@ the south-east, then up the middle). Fewer plants means more slack between water
   20 fruit", "Fill your watering cans". A dry plant with 12 seconds or less jumps to the top in red.
 - **On the patches**: route numbers, colours by what each one needs (plant, water, watered,
   harvest, dead), a timer pie for every growing plant, and a highlight on the next patch.
+- **Inventory highlights**: the fertiliser, seeds or a watering can light up when the step needs
+  them.
 - **Water maths**: counts doses in your cans plus Gricoller's can charges, and tells you to top up
   during a wait if you won't have enough for the lap. Refills during the last wait, since grown
   plants can't die.
@@ -59,7 +68,8 @@ Tip: turn off the core **Tithe Farm** plugin's timers if you don't want two pies
 
 ## Notes
 
-- Fertilised plants: the plugin learns the shorter stage time after the first stage.
+- Fertilised plants: the plugin sees you use the fertiliser on a plant and halves its timer. It also
+  learns the shorter stage time if it missed the click.
 - If you have Barehanded planting, tick "I have Barehanded planting" so it stops asking for a dibber.
 - Numbers come from the OSRS Wiki (see NOTICE).
 

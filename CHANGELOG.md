@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 (Nov 26, 2026)
+- All the wiki's advanced methods: Combo 20, 23x, 24x, 25x easy, 25x4, 25x recursive, 24x combo and
+  Staggered (experimental).
+- Fertiliser style fixed: it now tells you to use the fertiliser on each plant after watering it,
+  highlights the fertiliser, and halves that plant's timer.
+- Inventory highlights for fertiliser, seeds and watering cans.
+- Combo and Staggered count a lap every N harvests and remind you to refill and deposit.
+
 ## 1.1.0 (Nov 26, 2026)
 - Seed picker: takes the best seed for your (boosted) Farming level, warns when a boost wore off,
   suggests better seeds next visit.

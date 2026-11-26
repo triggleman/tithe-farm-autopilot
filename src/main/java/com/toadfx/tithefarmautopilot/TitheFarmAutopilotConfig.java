@@ -30,7 +30,7 @@ public interface TitheFarmAutopilotConfig extends Config
 	// ---------------------------------------------------------------- style
 
 	@ConfigItem(keyName = "playStyle", name = "Play style", position = 0, section = styleSection,
-		description = "Chill: 8-12 plants, low effort. Steady: the wiki's basic 20. Fertiliser: 10 plants, twice as fast.")
+		description = "Chill, Steady and Fertiliser for learning; Combo 20, 23x, 24x, 25x easy, 25x4, 25x recursive, 24x combo and Staggered are the wiki's advanced routes")
 	default PlayStyle playStyle()
 	{
 		return PlayStyle.STEADY;
@@ -84,6 +84,13 @@ public interface TitheFarmAutopilotConfig extends Config
 	@ConfigItem(keyName = "highlightTarget", name = "Highlight next patch", position = 1, section = overlaySection,
 		description = "Outline the patch your next step is on")
 	default boolean highlightTarget()
+	{
+		return true;
+	}
+
+	@ConfigItem(keyName = "highlightItems", name = "Highlight items", position = 1, section = overlaySection,
+		description = "Outline the item the step needs in your inventory: fertiliser, seeds or a watering can")
+	default boolean highlightItems()
 	{
 		return true;
 	}

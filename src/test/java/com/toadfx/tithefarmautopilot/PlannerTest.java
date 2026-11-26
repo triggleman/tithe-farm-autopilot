@@ -29,7 +29,12 @@ public class PlannerTest
 
 	private static Farm seen(int plants, int stageTicks)
 	{
-		Farm f = new Farm(plants, stageTicks);
+		return seen(PlayStyle.STEADY, plants);
+	}
+
+	private static Farm seen(PlayStyle style, int plants)
+	{
+		Farm f = new Farm(style, plants);
 		for (Plot p : f.getRoute())
 		{
 			f.apply(p, PlotKind.EMPTY, 0, 0);
@@ -198,11 +203,80 @@ public class PlannerTest
 	}
 
 	@Test
+	public void fertiliserGetsUsedAfterWatering()
+	{
+		Farm f = seen(PlayStyle.FERTILISER, 10);
+		Snapshot s = ready();
+		f.apply(f.getRoute().get(0), PlotKind.DRY, 1, 0);
+		f.apply(f.getRoute().get(0), PlotKind.WET, 1, 2);
+		s.tick = 3;
+		Instruction i = Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.FERTILISER, false);
+		assertEquals(Action.FERTILISE, i.getAction());
+		assertEquals(0, i.getTarget());
+		f.getRoute().get(0).markFertilised(3);
+		assertEquals(Action.PLANT, Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.FERTILISER, false).getAction());
+		// Steady never asks for fertiliser.
+		Farm g = seen(PlayStyle.STEADY, 20);
+		g.apply(g.getRoute().get(0), PlotKind.DRY, 1, 0);
+		g.apply(g.getRoute().get(0), PlotKind.WET, 1, 2);
+		assertEquals(Action.PLANT, Planner.next(g.getRoute(), g.getCursor(), s, PlayStyle.STEADY, false).getAction());
+	}
+
+	@Test
+	public void comboReplantsRightAfterHarvest()
+	{
+		Farm f = seen(PlayStyle.COMBO_20, 20);
+		Snapshot s = ready();
+		for (Plot p : f.getRoute())
+		{
+			f.apply(p, PlotKind.DRY, 1, 0);
+			f.apply(p, PlotKind.WET, 3, 0);
+		}
+		f.apply(f.getRoute().get(0), PlotKind.GROWN, 4, 300);
+		s.tick = 300;
+		assertEquals(Action.HARVEST, Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.COMBO_20, false).getAction());
+		f.apply(f.getRoute().get(0), PlotKind.EMPTY, 0, 302);
+		Instruction i = Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.COMBO_20, false);
+		assertEquals(Action.PLANT, i.getAction());
+		assertEquals(0, i.getTarget());
+	}
+
+	@Test
+	public void staggeredPlantsOneGroupAtATime()
+	{
+		Farm f = seen(PlayStyle.STAGGERED, 24);
+		Snapshot s = ready();
+		for (int i = 0; i < 4; i++)
+		{
+			f.apply(f.getRoute().get(i), PlotKind.DRY, 1, 0);
+			f.apply(f.getRoute().get(i), PlotKind.WET, 1, 1);
+		}
+		s.tick = 10;
+		// Group A is still in stage 1, so group B waits.
+		assertEquals(Action.WAIT, Planner.next(f.getRoute(), 3, s, PlayStyle.STAGGERED, false).getAction());
+	}
+
+	@Test
+	public void everyMethodFollowingTheStepsLosesNothing()
+	{
+		simulate(PlayStyle.COMBO_20, 20, 100, 2);
+		simulate(PlayStyle.SIMPLE_23, 23, 100, 2);
+		simulate(PlayStyle.R24X, 24, 100, 2);
+		simulate(PlayStyle.R25_EASY, 25, 100, 2);
+		simulate(PlayStyle.R25X4, 25, 100, 2);
+		simulate(PlayStyle.R25_RECURSIVE, 25, 100, 2);
+		simulate(PlayStyle.R24_COMBO, 24, 100, 2);
+		simulate(PlayStyle.STAGGERED, 24, 100, 2, false);
+	}
+
+	@Test
 	public void slowPlayerStillLosesNothing()
 	{
 		// Too slow to plant 20 in time: the planner stops planting rather than letting plants die.
 		simulate(PlayStyle.STEADY, 20, 100, 6, false);
 		simulate(PlayStyle.FERTILISER, 10, 50, 5, false);
+		simulate(PlayStyle.R25X4, 25, 100, 5, false);
+		simulate(PlayStyle.COMBO_20, 20, 100, 5, false);
 	}
 
 	private static void simulate(PlayStyle style, int plants, int stageTicks, int actionTicks)
@@ -217,19 +291,21 @@ public class PlannerTest
 	 */
 	private static void simulate(PlayStyle style, int plants, int stageTicks, int actionTicks, boolean full)
 	{
-		Farm f = seen(plants, stageTicks);
+		Farm f = seen(style, plants);
 		Snapshot s = ready();
 		s.water = 3 * plants;
 		int[] stageStart = new int[plants];
+		boolean[] fertilised = new boolean[plants];
 		List<Farm.Lap> laps = new ArrayList<>();
 		int busy = 0;
-		for (int tick = 1; tick < 6000 && laps.size() < 3; tick++)
+		for (int tick = 1; tick < 12000 && laps.size() < 3; tick++)
 		{
 			s.tick = tick;
 			// The game: stages end on their own clock.
 			for (Plot p : f.getRoute())
 			{
-				if (p.isGrowing() && tick - stageStart[p.index] >= stageTicks)
+				int len = fertilised[p.index] ? 50 : 100;
+				if (p.isGrowing() && tick - stageStart[p.index] >= len)
 				{
 					if (p.getKind() == PlotKind.DRY)
 					{
@@ -264,12 +340,20 @@ public class PlannerTest
 				case PLANT:
 					f.apply(t, PlotKind.DRY, 1, tick);
 					stageStart[t.index] = tick;
+					fertilised[t.index] = false;
 					s.seeds--;
 					busy = actionTicks;
 					break;
 				case WATER:
 					f.apply(t, PlotKind.WET, t.getStage(), tick);
 					s.water--;
+					busy = actionTicks;
+					break;
+				case FERTILISE:
+					// The real game halves what's left of the stage; the sim restarts a short stage.
+					fertilised[t.index] = true;
+					stageStart[t.index] = Math.max(stageStart[t.index], tick - 50 + (100 - (tick - stageStart[t.index])) / 2);
+					t.markFertilised(tick);
 					busy = actionTicks;
 					break;
 				case HARVEST:

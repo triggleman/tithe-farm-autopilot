@@ -74,12 +74,54 @@ public class PlotTest
 	@Test
 	public void routeIsTheWikiBasic20()
 	{
-		assertEquals(20, Route.MAX);
-		assertEquals(0, Route.indexOf(34, 57, 20));
-		assertEquals(19, Route.indexOf(29, 57, 20));
-		assertEquals(-1, Route.indexOf(29, 57, 10));
-		assertEquals(-1, Route.indexOf(19, 33, 20));
-		assertEquals(12, Route.build(12).size());
-		assertEquals(20, Route.build(99).size());
+		assertEquals(0, Route.indexOf(Route.BASIC_20, 34, 57, 20));
+		assertEquals(19, Route.indexOf(Route.BASIC_20, 29, 57, 20));
+		assertEquals(-1, Route.indexOf(Route.BASIC_20, 29, 57, 10));
+		assertEquals(-1, Route.indexOf(Route.BASIC_20, 19, 33, 20));
+		assertEquals(12, Route.build(Route.BASIC_20, 12).size());
+		assertEquals(20, Route.build(Route.BASIC_20, 99).size());
+	}
+
+	@Test
+	public void everyRouteUsesRealPatchesOnce()
+	{
+		for (com.toadfx.tithefarmautopilot.logic.PlayStyle style : com.toadfx.tithefarmautopilot.logic.PlayStyle.values())
+		{
+			int[] r = style.route();
+			java.util.Set<Integer> seen = new java.util.HashSet<>();
+			for (int i = 0; i < r.length; i += 2)
+			{
+				org.junit.Assert.assertTrue(style + " patch " + r[i] + "," + r[i + 1], Route.isPatch(r[i], r[i + 1]));
+				org.junit.Assert.assertTrue(style + " repeats " + r[i] + "," + r[i + 1], seen.add(r[i] * 100 + r[i + 1]));
+			}
+		}
+		assertEquals(20, Route.COMBO_20.length / 2);
+		assertEquals(23, Route.SIMPLE_23.length / 2);
+		assertEquals(25, Route.R25X4.length / 2);
+		assertEquals(24, Route.R24X.length / 2);
+		assertEquals(25, Route.R25_EASY.length / 2);
+		assertEquals(25, Route.R25_RECURSIVE.length / 2);
+		assertEquals(24, Route.R24_COMBO.length / 2);
+	}
+
+	@Test
+	public void fertiliserHalvesTheRestOfTheStage()
+	{
+		Plot p = new Plot(0, 34, 57);
+		p.update(PlotKind.EMPTY, 0, 0);
+		p.update(PlotKind.DRY, 1, 0);
+		p.update(PlotKind.WET, 1, 2);
+		p.markFertilised(10);
+		// 90 ticks were left, now 45.
+		assertEquals(45, p.ticksLeft(10));
+		org.junit.Assert.assertTrue(p.isFertilised());
+		p.update(PlotKind.DRY, 2, 55);
+		assertEquals(50, p.ticksLeft(55));
+		p.update(PlotKind.WET, 2, 56);
+		p.update(PlotKind.DRY, 3, 105);
+		p.update(PlotKind.WET, 3, 106);
+		p.update(PlotKind.GROWN, 4, 155);
+		p.update(PlotKind.EMPTY, 0, 160);
+		org.junit.Assert.assertFalse(p.isFertilised());
 	}
 }

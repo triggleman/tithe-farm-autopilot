@@ -19,6 +19,7 @@ public final class Plot
 	private int stageStart = -1;
 	private int stageTicks = NORMAL_STAGE_TICKS;
 	private boolean seen;
+	private boolean fertilised;
 
 	public Plot(int index, int regionX, int regionY)
 	{
@@ -52,11 +53,15 @@ public final class Plot
 		if (oldKind == PlotKind.EMPTY && (newKind == PlotKind.DRY || newKind == PlotKind.WET))
 		{
 			stageStart = tick;
+			fertilised = false;
+			stageTicks = NORMAL_STAGE_TICKS;
 			return Change.PLANTED;
 		}
 		if (newKind == PlotKind.EMPTY)
 		{
 			stageStart = -1;
+			fertilised = false;
+			stageTicks = NORMAL_STAGE_TICKS;
 			return oldKind == PlotKind.GROWN ? Change.HARVESTED : Change.CLEARED;
 		}
 		if (newKind == PlotKind.DEAD)
@@ -75,10 +80,37 @@ public final class Plot
 			if (took > 20 && took < 140)
 			{
 				stageTicks = took < 75 ? FAST_STAGE_TICKS : NORMAL_STAGE_TICKS;
+				fertilised = fertilised || stageTicks == FAST_STAGE_TICKS;
 			}
 		}
 		stageStart = tick;
 		return newKind == PlotKind.GROWN ? Change.GREW : Change.NEW_STAGE;
+	}
+
+	/** Gricoller's fertiliser was used on it: it grows twice as fast from now on. */
+	public void markFertilised(int tick)
+	{
+		if (!isGrowing() || fertilised)
+		{
+			return;
+		}
+		fertilised = true;
+		if (stageStart >= 0)
+		{
+			// Whatever is left of this stage now goes twice as fast.
+			int left = Math.max(0, stageStart + stageTicks - tick);
+			stageTicks = FAST_STAGE_TICKS;
+			stageStart = tick + left / 2 - FAST_STAGE_TICKS;
+		}
+		else
+		{
+			stageTicks = FAST_STAGE_TICKS;
+		}
+	}
+
+	public boolean isFertilised()
+	{
+		return fertilised;
 	}
 
 	public void forget()
@@ -87,6 +119,8 @@ public final class Plot
 		stage = 0;
 		stageStart = -1;
 		seen = false;
+		fertilised = false;
+		stageTicks = NORMAL_STAGE_TICKS;
 	}
 
 	public PlotKind getKind()

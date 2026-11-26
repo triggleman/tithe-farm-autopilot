@@ -17,6 +17,8 @@ public final class Planner
 	public static final int URGENT_TICKS = 20;
 	/** Long enough to walk to the sack or barrel and back during a wait (18 seconds). */
 	public static final int ERRAND_TICKS = 30;
+	/** Staggered: plant a group while fewer than 2 other groups are in their first stage (keeps them spaced but busy). */
+	static final int STAGGER_GROUPS = 2;
 
 	private Planner()
 	{
@@ -32,7 +34,7 @@ public final class Planner
 		{
 			String seed = seedAdvice(s);
 			return new Instruction(Action.ENTER, -1, "Enter the Tithe Farm",
-				"Bring a seed dibber, a spade and " + cansText(route.size()) + "." + (seed.isEmpty() ? "" : " " + seed), Urgency.CALM);
+				"Bring a seed dibber, a spade and " + style.cans() + " watering cans (or Gricoller's can)." + (seed.isEmpty() ? "" : " " + seed), Urgency.CALM);
 		}
 		int tick = s.tick;
 		int n = route.size();
@@ -136,19 +138,20 @@ public final class Planner
 					+ s.farmingLevel + "). Boost again or finish the lap.", Urgency.SOON);
 		}
 
-		// 3. Planting continues while the lap is young and nothing has finished.
-		boolean planting = empty > 0 && grown == 0 && maxStage <= 2 && s.seeds > 0 && s.canPlant && !seedsTooHigh
-			&& s.water >= wateringsLeft + 3;
+		// 3. Can we afford to plant one more (seeds, a dibber, water for its three waterings)?
+		boolean canAfford = s.seeds > 0 && s.canPlant && !seedsTooHigh && s.water >= wateringsLeft + 3;
+		// Laps: only while the lap is young and nothing has finished.
+		boolean lapPlanting = empty > 0 && grown == 0 && maxStage <= 2 && canAfford;
 
-		// 4. Outfit swap right before harvesting.
-		if (outfitReminder && s.outfitInInventory && grown > 0 && growing == 0)
+		// 4. Outfit swap right before harvesting a lap (combo harvests constantly, so not there).
+		if (!style.isContinuous() && outfitReminder && s.outfitInInventory && grown > 0 && growing == 0)
 		{
 			return new Instruction(Action.WEAR_OUTFIT, -1, "Put on your farmer's outfit",
 				"More XP from harvesting and depositing", Urgency.CALM);
 		}
 
-		// 5. Next patch along the route that needs something.
-		// Start at the patch you just worked on: a patch you just planted still needs its water.
+		// 5. Next patch along the route that needs something, starting with the one you just
+		// worked on (a patch you just planted still needs its water).
 		int start = cursor < 0 ? 0 : cursor;
 		for (int step = 0; step < n; step++)
 		{
@@ -164,24 +167,38 @@ public final class Planner
 					}
 					return new Instruction(Action.WATER, i, "Water patch " + p.label(),
 						stageText(p, tick), p.ticksLeft(tick) <= 40 ? Urgency.SOON : Urgency.CALM);
+				case WET:
+					if (style.usesFertiliser() && s.hasFertiliser && p.getStage() == 1 && !p.isFertilised())
+					{
+						return new Instruction(Action.FERTILISE, i, "Fertilise patch " + p.label(),
+							"Use Gricoller's fertiliser on it (it's watered). Grows twice as fast.", Urgency.CALM);
+					}
+					break;
 				case GROWN:
 					return new Instruction(Action.HARVEST, i, "Harvest patch " + p.label(),
-						grown + " ready" + (growing > 0 ? ", " + growing + " still growing" : ""), Urgency.CALM);
+						style.isContinuous() ? "Then replant and water it" : grown + " ready" + (growing > 0 ? ", " + growing + " still growing" : ""),
+						Urgency.CALM);
 				case DEAD:
 					return new Instruction(Action.CLEAR, i, "Clear dead patch " + p.label(),
-						"It missed a watering. Clear it (spade) so it can be replanted next lap.", Urgency.CALM);
+						"It missed a watering. Clear it (spade) so it can be replanted.", Urgency.CALM);
 				case EMPTY:
-					if (planting)
+					if (style.isContinuous() && s.seeds > 0 && s.canPlant && !seedsTooHigh && s.water < wateringsLeft + 3)
 					{
-						String how = style.usesFertiliser() ? "Plant, fertilise and water it" : "Plant it, then water it straight away";
+						return new Instruction(Action.FILL_CANS, -1, "Refill your cans",
+							"Not enough water to replant patch " + p.label() + " (need " + (wateringsLeft + 3) + ", have " + s.water + ")", Urgency.SOON);
+					}
+					if (mayPlant(route, i, style, lapPlanting, canAfford))
+					{
+						String how = style.usesFertiliser() ? "Plant it, water it, then fertilise it"
+							: "Plant it, then water it straight away";
+						String count = style.isContinuous() ? "" : " (" + (n - empty + 1) + "/" + n + ")";
 						String upgrade = "";
 						int best = Rewards.bestSeed(s.farmingLevel);
 						if (s.seedTier >= 0 && best > s.seedTier)
 						{
 							upgrade = " · Take " + Rewards.SEED_NAMES[best] + " next visit";
 						}
-						return new Instruction(Action.PLANT, i, "Plant patch " + p.label(),
-							how + " (" + (n - empty + 1) + "/" + n + ")" + upgrade, Urgency.CALM);
+						return new Instruction(Action.PLANT, i, "Plant patch " + p.label(), how + count + upgrade, Urgency.CALM);
 					}
 					break;
 				default:
@@ -213,6 +230,14 @@ public final class Planner
 		if (wait >= ERRAND_TICKS && s.water < wateringsLeft)
 		{
 			return new Instruction(Action.FILL_CANS, -1, "Top up your cans", "Need " + wateringsLeft + ", have " + s.water + ". " + next, Urgency.SOON);
+		}
+		if (wait >= ERRAND_TICKS && style.isContinuous() && s.fruit >= 25)
+		{
+			return new Instruction(Action.DEPOSIT, -1, "Deposit " + s.fruit + " fruit", next, Urgency.CALM);
+		}
+		if (wait >= ERRAND_TICKS && style.isContinuous() && s.water < Math.max(wateringsLeft + 3 * PlayStyle.GROUP, n))
+		{
+			return new Instruction(Action.FILL_CANS, -1, "Top up your cans", next, Urgency.CALM);
 		}
 		if (wait >= ERRAND_TICKS && maxStage >= 3 && s.water < 3 * n && wateringsLeft == 0)
 		{
@@ -257,11 +282,35 @@ public final class Planner
 		return "Stage " + p.getStage() + "/3" + (left >= 0 ? " · " + secs(left) + " left" : "");
 	}
 
-	static String cansText(int plants)
+	/**
+	 * Laps plant only while the lap is young. Combo replants any empty patch it passes. Staggered
+	 * plants a group of 4 only when no other group is still in its first stage, which spaces the
+	 * groups a stage apart (the wiki's setup: plant A, then water A and plant B, and so on).
+	 */
+	static boolean mayPlant(List<Plot> route, int index, PlayStyle style, boolean lapPlanting, boolean canAfford)
 	{
-		int cans = (int) Math.ceil(plants * 3 / 8.0);
-		cans = Math.max(4, Math.min(8, cans + 1));
-		return cans + " watering cans (or Gricoller's can)";
+		switch (style.mode())
+		{
+			case COMBO:
+				return canAfford;
+			case STAGGERED:
+				if (!canAfford)
+				{
+					return false;
+				}
+				int group = index / PlayStyle.GROUP;
+				java.util.Set<Integer> young = new java.util.HashSet<>();
+				for (Plot p : route)
+				{
+					if (p.index / PlayStyle.GROUP != group && p.isGrowing() && p.getStage() == 1)
+					{
+						young.add(p.index / PlayStyle.GROUP);
+					}
+				}
+				return young.size() < STAGGER_GROUPS;
+			default:
+				return lapPlanting;
+		}
 	}
 
 	/** Ticks as seconds, "0:36". */

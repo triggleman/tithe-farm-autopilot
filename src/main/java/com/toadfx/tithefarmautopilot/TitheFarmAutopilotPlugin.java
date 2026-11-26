@@ -18,6 +18,7 @@ import com.toadfx.tithefarmautopilot.logic.Route;
 import com.toadfx.tithefarmautopilot.logic.Snapshot;
 import com.toadfx.tithefarmautopilot.logic.Urgency;
 import com.toadfx.tithefarmautopilot.overlay.DangerFlashOverlay;
+import com.toadfx.tithefarmautopilot.overlay.InventoryOverlay;
 import com.toadfx.tithefarmautopilot.overlay.SceneOverlay;
 import com.toadfx.tithefarmautopilot.overlay.SessionOverlay;
 import com.toadfx.tithefarmautopilot.overlay.StepOverlay;
@@ -49,6 +50,7 @@ import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.Notifier;
@@ -65,6 +67,7 @@ import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.Text;
 
 @PluginDescriptor(
 	name = "Tithe Farm Autopilot",
@@ -115,10 +118,13 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	@Inject
 	private DangerFlashOverlay dangerFlashOverlay;
 
+	@Inject
+	private InventoryOverlay inventoryOverlay;
+
 	private TitheFarmAutopilotPanel panel;
 	private NavigationButton navButton;
 
-	private volatile Farm farm = new Farm(20, Plot.NORMAL_STAGE_TICKS);
+	private volatile Farm farm = new Farm(PlayStyle.STEADY, 20);
 	private volatile Instruction instruction = Instruction.NONE;
 	private volatile boolean inFarm;
 	private volatile boolean nearFarm;
@@ -173,6 +179,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		overlayManager.add(stepOverlay);
 		overlayManager.add(sessionOverlay);
 		overlayManager.add(dangerFlashOverlay);
+		overlayManager.add(inventoryOverlay);
 
 		BufferedImage logo = ImageUtil.loadImageResource(TitheFarmAutopilotPlugin.class, "panel_logo.png");
 		BufferedImage icon = ImageUtil.loadImageResource(TitheFarmAutopilotPlugin.class, "panel_icon.png");
@@ -198,6 +205,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		overlayManager.remove(stepOverlay);
 		overlayManager.remove(sessionOverlay);
 		overlayManager.remove(dangerFlashOverlay);
+		overlayManager.remove(inventoryOverlay);
 		clientToolbar.removeNavigation(navButton);
 		scenePlots.clear();
 		routeObjects = new GameObject[Route.MAX];
@@ -280,6 +288,36 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			if (objs[i] == obj)
 			{
 				objs[i] = null;
+			}
+		}
+	}
+
+	/**
+	 * Spots "Use Gricoller's fertiliser -> plant" so the patch's timer switches to half speed. The
+	 * game shows no change on the plant, so this click is the only sign.
+	 */
+	@Subscribe
+	public void onMenuOptionClicked(MenuOptionClicked e)
+	{
+		if (!inFarm || !PlotIds.isPlot(e.getId()) || !"Use".equals(Text.removeTags(e.getMenuOption())))
+		{
+			return;
+		}
+		String target = Text.removeTags(e.getMenuTarget()).toLowerCase();
+		if (!target.contains("fertiliser") || target.contains("compost"))
+		{
+			return;
+		}
+		int sx = e.getParam0();
+		int sy = e.getParam1();
+		GameObject[] objs = routeObjects;
+		for (int i = 0; i < objs.length && i < farm.size(); i++)
+		{
+			GameObject o = objs[i];
+			if (o != null && o.getSceneMinLocation().getX() == sx && o.getSceneMinLocation().getY() == sy)
+			{
+				farm.getRoute().get(i).markFertilised(client.getTickCount());
+				return;
 			}
 		}
 	}
@@ -431,7 +469,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	{
 		PlayStyle style = config.playStyle();
 		int plants = style.plants(config.chillPlants(), config.steadyCutoff16());
-		Farm f = new Farm(plants, style.stageTicks());
+		Farm f = new Farm(style, plants);
 		farm = f;
 		routeObjects = new GameObject[Route.MAX];
 		int tick = client.getTickCount();
@@ -913,6 +951,33 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		synchronized (history)
 		{
 			return new ArrayList<>(history);
+		}
+	}
+
+	/** Inventory item to highlight for the current step, or -1. */
+	public int[] itemsToHighlight()
+	{
+		switch (instruction.getAction())
+		{
+			case FERTILISE:
+				return new int[]{Ids.FERTILISER};
+			case PLANT:
+				return Ids.SEEDS;
+			case WATER:
+			{
+				int[] ids = new int[Ids.CANS.length];
+				for (int d = 1; d < Ids.CANS.length; d++)
+				{
+					ids[d] = Ids.CANS[d];
+				}
+				ids[0] = Ids.GRICOLLER_CAN;
+				return ids;
+			}
+			case HARVEST:
+			case CLEAR:
+				return new int[]{Ids.SPADE};
+			default:
+				return new int[0];
 		}
 	}
 

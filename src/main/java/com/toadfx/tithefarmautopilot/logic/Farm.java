@@ -9,6 +9,8 @@ import java.util.List;
 public final class Farm
 {
 	private List<Plot> route;
+	private int[] coords;
+	private boolean continuous;
 	private int cursor = -1;
 
 	private boolean lapRunning;
@@ -18,18 +20,11 @@ public final class Farm
 	private int lapDeaths;
 	private Lap finished;
 
-	public Farm(int plants, int stageTicks)
+	public Farm(PlayStyle style, int plants)
 	{
-		rebuild(plants, stageTicks);
-	}
-
-	public void rebuild(int plants, int stageTicks)
-	{
-		route = Route.build(plants);
-		for (Plot p : route)
-		{
-			p.setStageTicks(stageTicks);
-		}
+		coords = style.route();
+		continuous = style.isContinuous();
+		route = Route.build(coords, plants);
 		cursor = -1;
 		lapRunning = false;
 		finished = null;
@@ -53,7 +48,7 @@ public final class Farm
 	/** Patch at this region tile on the route, or null. */
 	public Plot at(int regionX, int regionY)
 	{
-		int i = Route.indexOf(regionX, regionY, route.size());
+		int i = Route.indexOf(coords, regionX, regionY, route.size());
 		return i < 0 ? null : route.get(i);
 	}
 
@@ -82,6 +77,15 @@ public final class Farm
 			case HARVESTED:
 				cursor = p.index;
 				lapHarvested++;
+				if (continuous && lapRunning && lapHarvested >= route.size())
+				{
+					// Combo and staggered never empty the farm: count a lap every N harvests.
+					finished = new Lap(lapHarvested, lapHarvested, lapDeaths, tick - lapStartTick);
+					lapStartTick = tick;
+					lapPlanted = 0;
+					lapHarvested = 0;
+					lapDeaths = 0;
+				}
 				break;
 			case DIED:
 				lapDeaths++;
@@ -106,7 +110,11 @@ public final class Farm
 			}
 		}
 		cursor = -1;
-		if (lapRunning)
+		if (lapRunning && (finished != null || lapPlanted + lapHarvested == 0))
+		{
+			lapRunning = false;
+		}
+		else if (lapRunning)
 		{
 			lapRunning = false;
 			finished = new Lap(lapPlanted, lapHarvested, lapDeaths, tick - lapStartTick);
