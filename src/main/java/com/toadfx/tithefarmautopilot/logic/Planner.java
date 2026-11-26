@@ -1,0 +1,222 @@
+package com.toadfx.tithefarmautopilot.logic;
+
+import java.util.List;
+
+/**
+ * Picks the next step. Pure logic, no RuneLite, so it can be tested.
+ *
+ * <p>The idea is the wiki's basic method: walk the route in order. Lap 1 plants and waters every
+ * patch, the next two laps water each one, the last lap harvests, then deposit and refill. Rather
+ * than track laps, it looks for the next patch along the route (after the last one you worked on)
+ * (starting with the one you just worked on) that needs something: water if dry, harvest if grown, clear if dead, plant if the lap is still
+ * planting. A dry plant about to die jumps the queue.
+ */
+public final class Planner
+{
+	/** A dry plant with this many ticks or fewer left is urgent (12 seconds). */
+	public static final int URGENT_TICKS = 20;
+	/** Long enough to walk to the sack or barrel and back during a wait (18 seconds). */
+	public static final int ERRAND_TICKS = 30;
+
+	private Planner()
+	{
+	}
+
+	/**
+	 * @param route  the style's patches in order
+	 * @param cursor route index of the last patch the player worked on, or -1 at the start of a lap
+	 */
+	public static Instruction next(List<Plot> route, int cursor, Snapshot s, PlayStyle style, boolean outfitReminder)
+	{
+		if (!s.inFarm)
+		{
+			return new Instruction(Action.ENTER, -1, "Enter the Tithe Farm",
+				"Bring a seed dibber, a spade and " + cansText(route.size()) + ".", Urgency.CALM);
+		}
+		int tick = s.tick;
+		int n = route.size();
+
+		int empty = 0;
+		int growing = 0;
+		int grown = 0;
+		int dead = 0;
+		int maxStage = 0;
+		int wateringsLeft = 0;
+		for (Plot p : route)
+		{
+			switch (p.getKind())
+			{
+				case EMPTY:
+					empty++;
+					break;
+				case DEAD:
+					dead++;
+					break;
+				case GROWN:
+					grown++;
+					break;
+				default:
+					growing++;
+					maxStage = Math.max(maxStage, p.getStage());
+					wateringsLeft += p.wateringsLeft();
+					break;
+			}
+		}
+
+		// 1. A dry plant is about to die: water it now.
+		Plot urgent = null;
+		for (Plot p : route)
+		{
+			if (p.getKind() == PlotKind.DRY)
+			{
+				int left = p.ticksLeft(tick);
+				if (left >= 0 && left <= URGENT_TICKS && (urgent == null || left < urgent.ticksLeft(tick)))
+				{
+					urgent = p;
+				}
+			}
+		}
+		if (urgent != null)
+		{
+			if (s.water <= 0)
+			{
+				return new Instruction(Action.FILL_CANS, -1, "Out of water!",
+					"Patch " + urgent.label() + " dies in " + secs(urgent.ticksLeft(tick)) + ". Fill a can at the barrel.", Urgency.NOW);
+			}
+			return new Instruction(Action.WATER, urgent.index, "Water patch " + urgent.label() + " now",
+				"Dies in " + secs(urgent.ticksLeft(tick)), Urgency.NOW);
+		}
+
+		boolean lapActive = growing + grown + dead > 0;
+
+		// 2. Between laps: deposit, refill, restock, then start planting.
+		if (!lapActive)
+		{
+			if (s.fruit > 0)
+			{
+				return new Instruction(Action.DEPOSIT, -1, "Deposit " + s.fruit + " fruit in the sack",
+					outfitReminder && s.outfitInInventory ? "Wear your farmer's outfit first (more deposit XP)" : "Then start the next lap", Urgency.CALM);
+			}
+			int need = 3 * n;
+			if (s.water < need)
+			{
+				return new Instruction(Action.FILL_CANS, -1, "Fill your watering cans",
+					"Water for " + s.water + "/" + need + " waterings. Use the barrel (or Humidify).", Urgency.CALM);
+			}
+			if (!s.canPlant || !s.hasSpade)
+			{
+				return new Instruction(Action.GET_TOOLS, -1, !s.canPlant ? "Get a seed dibber" : "Get a spade",
+					"The Tool Leprechaun or the tool shelf in the farm has them.", Urgency.CALM);
+			}
+			if (s.seeds <= 0)
+			{
+				return new Instruction(Action.GET_SEEDS, -1, "Take seeds from the table",
+					"Pick the best seed for your Farming level.", Urgency.CALM);
+			}
+			if (style.usesFertiliser() && !s.hasFertiliser)
+			{
+				return new Instruction(Action.GET_TOOLS, -1, "Get Gricoller's fertiliser",
+					"The Fertiliser style needs it for 2-minute laps.", Urgency.CALM);
+			}
+		}
+
+		// 3. Planting continues while the lap is young and nothing has finished.
+		boolean planting = empty > 0 && grown == 0 && maxStage <= 2 && s.seeds > 0 && s.canPlant
+			&& s.water >= wateringsLeft + 3;
+
+		// 4. Outfit swap right before harvesting.
+		if (outfitReminder && s.outfitInInventory && grown > 0 && growing == 0)
+		{
+			return new Instruction(Action.WEAR_OUTFIT, -1, "Put on your farmer's outfit",
+				"More XP from harvesting and depositing", Urgency.CALM);
+		}
+
+		// 5. Next patch along the route that needs something.
+		// Start at the patch you just worked on: a patch you just planted still needs its water.
+		int start = cursor < 0 ? 0 : cursor;
+		for (int step = 0; step < n; step++)
+		{
+			int i = (start + step) % n;
+			Plot p = route.get(i);
+			switch (p.getKind())
+			{
+				case DRY:
+					if (s.water <= 0)
+					{
+						return new Instruction(Action.FILL_CANS, -1, "Out of water",
+							"Fill a can at the barrel. Patch " + p.label() + " dies in " + secs(p.ticksLeft(tick)), Urgency.SOON);
+					}
+					return new Instruction(Action.WATER, i, "Water patch " + p.label(),
+						stageText(p, tick), p.ticksLeft(tick) <= 40 ? Urgency.SOON : Urgency.CALM);
+				case GROWN:
+					return new Instruction(Action.HARVEST, i, "Harvest patch " + p.label(),
+						grown + " ready" + (growing > 0 ? ", " + growing + " still growing" : ""), Urgency.CALM);
+				case DEAD:
+					return new Instruction(Action.CLEAR, i, "Clear dead patch " + p.label(),
+						"It missed a watering. Clear it (spade) so it can be replanted next lap.", Urgency.CALM);
+				case EMPTY:
+					if (planting)
+					{
+						String how = style.usesFertiliser() ? "Plant, fertilise and water it" : "Plant it, then water it straight away";
+						return new Instruction(Action.PLANT, i, "Plant patch " + p.label(),
+							how + " (" + (n - empty + 1) + "/" + n + ")", Urgency.CALM);
+					}
+					break;
+				default:
+					break;
+			}
+		}
+
+		// 6. Nothing to do yet: say what's next and fit in an errand if there's time.
+		Plot soonest = null;
+		for (Plot p : route)
+		{
+			if (p.getKind() == PlotKind.WET && p.ticksLeft(tick) >= 0
+				&& (soonest == null || p.ticksLeft(tick) < soonest.ticksLeft(tick)))
+			{
+				soonest = p;
+			}
+		}
+		if (soonest == null)
+		{
+			if (empty > 0 && !lapActive)
+			{
+				return new Instruction(Action.WAIT, -1, "Ready", "Start planting at patch 1", Urgency.CALM);
+			}
+			return Instruction.NONE;
+		}
+		int wait = soonest.ticksLeft(tick);
+		String next = soonest.getStage() >= 3 ? "Patch " + soonest.label() + " is grown in " + secs(wait)
+			: "Water patch " + soonest.label() + " in " + secs(wait);
+		if (wait >= ERRAND_TICKS && s.water < wateringsLeft)
+		{
+			return new Instruction(Action.FILL_CANS, -1, "Top up your cans", "Need " + wateringsLeft + ", have " + s.water + ". " + next, Urgency.SOON);
+		}
+		if (wait >= ERRAND_TICKS && maxStage >= 3 && s.water < 3 * n && wateringsLeft == 0)
+		{
+			// Grown plants can't die, so the last wait is the best time to refill for next lap.
+			return new Instruction(Action.FILL_CANS, -1, "Refill for next lap", next, Urgency.CALM);
+		}
+		return new Instruction(Action.WAIT, soonest.index, "Wait", next, Urgency.CALM);
+	}
+
+	private static String stageText(Plot p, int tick)
+	{
+		int left = p.ticksLeft(tick);
+		return "Stage " + p.getStage() + "/3" + (left >= 0 ? " · " + secs(left) + " left" : "");
+	}
+
+	static String cansText(int plants)
+	{
+		int cans = (int) Math.ceil(plants * 3 / 8.0);
+		cans = Math.max(4, Math.min(8, cans + 1));
+		return cans + " watering cans (or Gricoller's can)";
+	}
+
+	/** Ticks as seconds, "0:36". */
+	public static String secs(int ticks)
+	{
+		int s = (int) Math.round(Math.max(0, ticks) * 0.6);
+		return s / 60 + ":" + (s % 60 < 10 ? "0" : "") + s % 60;
+	}
+}

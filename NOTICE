@@ -1,0 +1,16 @@
+Tithe Farm Autopilot
+Made by ToadFx
+
+Old School RuneScape Wiki
+-------------------------
+https://oldschool.runescape.wiki/w/Tithe_Farm
+https://oldschool.runescape.wiki/w/Tithe_Farm/Strategies
+Requirements, seeds and levels, the three waterings per plant, growth timing, Gricoller's
+fertiliser, points (1 per 3 fruit + 2 per 100, 16,000 cap), harvest and deposit XP, the 75th-fruit
+bonus, shop costs and the basic 20-plant route (with the 16 cutoff) come from the wiki.
+
+RuneLite
+--------
+Game IDs (Tithe patches, seeds, fruit, watering cans, Gricoller's can, farmer's outfit, sack and
+the score, reward point and can charge varbits) are from RuneLite's gameval classes. Patch state
+decoding matches the core Tithe Farm plugin.

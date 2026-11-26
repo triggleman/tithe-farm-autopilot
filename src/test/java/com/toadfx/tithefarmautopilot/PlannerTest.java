@@ -1,0 +1,257 @@
+package com.toadfx.tithefarmautopilot;
+
+import com.toadfx.tithefarmautopilot.logic.Action;
+import com.toadfx.tithefarmautopilot.logic.Farm;
+import com.toadfx.tithefarmautopilot.logic.Instruction;
+import com.toadfx.tithefarmautopilot.logic.PlayStyle;
+import com.toadfx.tithefarmautopilot.logic.Planner;
+import com.toadfx.tithefarmautopilot.logic.Plot;
+import com.toadfx.tithefarmautopilot.logic.PlotKind;
+import com.toadfx.tithefarmautopilot.logic.Snapshot;
+import com.toadfx.tithefarmautopilot.logic.Urgency;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Test;
+
+public class PlannerTest
+{
+	private static Snapshot ready()
+	{
+		Snapshot s = new Snapshot();
+		s.inFarm = true;
+		s.seeds = 500;
+		s.water = 80;
+		s.hasFertiliser = true;
+		return s;
+	}
+
+	private static Farm seen(int plants, int stageTicks)
+	{
+		Farm f = new Farm(plants, stageTicks);
+		for (Plot p : f.getRoute())
+		{
+			f.apply(p, PlotKind.EMPTY, 0, 0);
+		}
+		return f;
+	}
+
+	@Test
+	public void outsideSaysEnter()
+	{
+		Snapshot s = new Snapshot();
+		Instruction i = Planner.next(seen(20, 100).getRoute(), -1, s, PlayStyle.STEADY, true);
+		assertEquals(Action.ENTER, i.getAction());
+	}
+
+	@Test
+	public void startsAtPatchOneAndWatersBeforeMovingOn()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		Instruction i = Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.STEADY, true);
+		assertEquals(Action.PLANT, i.getAction());
+		assertEquals(0, i.getTarget());
+
+		f.apply(f.getRoute().get(0), PlotKind.DRY, 1, 5);
+		i = Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.STEADY, true);
+		assertEquals(Action.WATER, i.getAction());
+		assertEquals(0, i.getTarget());
+
+		f.apply(f.getRoute().get(0), PlotKind.WET, 1, 7);
+		i = Planner.next(f.getRoute(), f.getCursor(), s, PlayStyle.STEADY, true);
+		assertEquals(Action.PLANT, i.getAction());
+		assertEquals(1, i.getTarget());
+	}
+
+	@Test
+	public void dyingPlantJumpsTheQueue()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		f.apply(f.getRoute().get(3), PlotKind.DRY, 1, 0);
+		f.apply(f.getRoute().get(4), PlotKind.DRY, 1, 30);
+		s.tick = 85;
+		Instruction i = Planner.next(f.getRoute(), 4, s, PlayStyle.STEADY, true);
+		assertEquals(Action.WATER, i.getAction());
+		assertEquals(3, i.getTarget());
+		assertEquals(Urgency.NOW, i.getUrgency());
+	}
+
+	@Test
+	public void betweenLapsDepositThenRefill()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		s.fruit = 20;
+		assertEquals(Action.DEPOSIT, Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getAction());
+		s.fruit = 0;
+		s.water = 10;
+		assertEquals(Action.FILL_CANS, Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getAction());
+		s.water = 60;
+		s.seeds = 0;
+		assertEquals(Action.GET_SEEDS, Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getAction());
+		s.seeds = 50;
+		s.canPlant = false;
+		assertEquals(Action.GET_TOOLS, Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getAction());
+	}
+
+	@Test
+	public void outfitBeforeHarvest()
+	{
+		Farm f = seen(10, 100);
+		Snapshot s = ready();
+		f.apply(f.getRoute().get(0), PlotKind.GROWN, 4, 0);
+		s.outfitInInventory = true;
+		assertEquals(Action.WEAR_OUTFIT, Planner.next(f.getRoute(), -1, s, PlayStyle.CHILL, true).getAction());
+		assertEquals(Action.HARVEST, Planner.next(f.getRoute(), -1, s, PlayStyle.CHILL, false).getAction());
+	}
+
+	@Test
+	public void secsFormat()
+	{
+		assertEquals("0:36", Planner.secs(60));
+		assertEquals("1:00", Planner.secs(100));
+		assertEquals("0:00", Planner.secs(-5));
+	}
+
+	// ---------------------------------------------------------------- full-lap simulation
+
+	@Test
+	public void steady20FollowingTheStepsLosesNothing()
+	{
+		simulate(PlayStyle.STEADY, 20, 100, 2);
+	}
+
+	@Test
+	public void steady16()
+	{
+		simulate(PlayStyle.STEADY, 16, 100, 3);
+	}
+
+	@Test
+	public void chill8And12()
+	{
+		simulate(PlayStyle.CHILL, 8, 100, 5);
+		simulate(PlayStyle.CHILL, 12, 100, 5);
+	}
+
+	@Test
+	public void fertiliser10()
+	{
+		simulate(PlayStyle.FERTILISER, 10, 50, 2);
+	}
+
+	@Test
+	public void slowPlayerStillLosesNothing()
+	{
+		// Too slow to plant 20 in time: the planner stops planting rather than letting plants die.
+		simulate(PlayStyle.STEADY, 20, 100, 6, false);
+		simulate(PlayStyle.FERTILISER, 10, 50, 5, false);
+	}
+
+	private static void simulate(PlayStyle style, int plants, int stageTicks, int actionTicks)
+	{
+		simulate(style, plants, stageTicks, actionTicks, true);
+	}
+
+	/**
+	 * Plays laps by doing exactly what the planner says, with each action taking {@code actionTicks}
+	 * (walk + click + animation), and the game growing plants on its own clock. Every plant should
+	 * survive and every lap should finish.
+	 */
+	private static void simulate(PlayStyle style, int plants, int stageTicks, int actionTicks, boolean full)
+	{
+		Farm f = seen(plants, stageTicks);
+		Snapshot s = ready();
+		s.water = 3 * plants;
+		int[] stageStart = new int[plants];
+		List<Farm.Lap> laps = new ArrayList<>();
+		int busy = 0;
+		for (int tick = 1; tick < 6000 && laps.size() < 3; tick++)
+		{
+			s.tick = tick;
+			// The game: stages end on their own clock.
+			for (Plot p : f.getRoute())
+			{
+				if (p.isGrowing() && tick - stageStart[p.index] >= stageTicks)
+				{
+					if (p.getKind() == PlotKind.DRY)
+					{
+						f.apply(p, PlotKind.DEAD, p.getStage(), tick);
+					}
+					else if (p.getStage() < 3)
+					{
+						f.apply(p, PlotKind.DRY, p.getStage() + 1, tick);
+						stageStart[p.index] = tick;
+					}
+					else
+					{
+						f.apply(p, PlotKind.GROWN, 4, tick);
+					}
+				}
+			}
+			Farm.Lap lap = f.takeFinishedLap();
+			if (lap != null)
+			{
+				laps.add(lap);
+			}
+			if (busy > 0)
+			{
+				busy--;
+				continue;
+			}
+			// The player: do the step.
+			Instruction i = Planner.next(f.getRoute(), f.getCursor(), s, style, false);
+			Plot t = i.getTarget() >= 0 ? f.getRoute().get(i.getTarget()) : null;
+			switch (i.getAction())
+			{
+				case PLANT:
+					f.apply(t, PlotKind.DRY, 1, tick);
+					stageStart[t.index] = tick;
+					s.seeds--;
+					busy = actionTicks;
+					break;
+				case WATER:
+					f.apply(t, PlotKind.WET, t.getStage(), tick);
+					s.water--;
+					busy = actionTicks;
+					break;
+				case HARVEST:
+					f.apply(t, PlotKind.EMPTY, 0, tick);
+					s.fruit++;
+					busy = actionTicks;
+					break;
+				case CLEAR:
+					f.apply(t, PlotKind.EMPTY, 0, tick);
+					busy = actionTicks;
+					break;
+				case DEPOSIT:
+					s.fruit = 0;
+					busy = 8;
+					break;
+				case FILL_CANS:
+					s.water = 3 * plants;
+					busy = 15;
+					break;
+				case WAIT:
+				case NONE:
+					break;
+				default:
+					throw new AssertionError("Unexpected step " + i);
+			}
+		}
+		assertEquals(style + " " + plants + ": laps finished", 3, laps.size());
+		for (Farm.Lap lap : laps)
+		{
+			assertEquals(style + " " + plants + ": deaths", 0, lap.deaths);
+			assertEquals(style + " " + plants + ": harvested what was planted", lap.planted, lap.harvested);
+			if (full)
+			{
+				assertEquals(style + " " + plants + ": planted the whole route", plants, lap.planted);
+			}
+			assertTrue(lap.seconds() > 0);
+		}
+	}
+}

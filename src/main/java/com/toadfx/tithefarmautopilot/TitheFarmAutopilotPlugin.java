@@ -1,0 +1,668 @@
+package com.toadfx.tithefarmautopilot;
+
+import com.google.inject.Provides;
+import com.toadfx.tithefarmautopilot.coach.Grader;
+import com.toadfx.tithefarmautopilot.coach.LapRecord;
+import com.toadfx.tithefarmautopilot.coach.Session;
+import com.toadfx.tithefarmautopilot.logic.Farm;
+import com.toadfx.tithefarmautopilot.logic.Instruction;
+import com.toadfx.tithefarmautopilot.logic.PlayStyle;
+import com.toadfx.tithefarmautopilot.logic.Planner;
+import com.toadfx.tithefarmautopilot.logic.Plot;
+import com.toadfx.tithefarmautopilot.logic.PlotIds;
+import com.toadfx.tithefarmautopilot.logic.PlotKind;
+import com.toadfx.tithefarmautopilot.logic.Route;
+import com.toadfx.tithefarmautopilot.logic.Snapshot;
+import com.toadfx.tithefarmautopilot.logic.Urgency;
+import com.toadfx.tithefarmautopilot.overlay.DangerFlashOverlay;
+import com.toadfx.tithefarmautopilot.overlay.SceneOverlay;
+import com.toadfx.tithefarmautopilot.overlay.SessionOverlay;
+import com.toadfx.tithefarmautopilot.overlay.StepOverlay;
+import com.toadfx.tithefarmautopilot.state.Ids;
+import com.toadfx.tithefarmautopilot.ui.TitheFarmAutopilotPanel;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.inject.Inject;
+import javax.swing.SwingUtilities;
+import net.runelite.api.ChatMessageType;
+import net.runelite.api.Client;
+import net.runelite.api.GameObject;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.Player;
+import net.runelite.api.Skill;
+import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.StatChanged;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.client.Notifier;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.chat.ChatMessageBuilder;
+import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.ImageUtil;
+
+@PluginDescriptor(
+	name = "Tithe Farm Autopilot",
+	description = "Tithe Farm: next patch to plant, water or harvest, route numbers, plant timers, points goal and a grade for every lap",
+	tags = {"tithe", "farm", "farming", "minigame", "hosidius", "skilling", "guide", "route", "timers", "points", "golovanova", "bologano", "logavano"}
+)
+public class TitheFarmAutopilotPlugin extends Plugin
+{
+	private static final String KEY_HISTORY = "history";
+	private static final int HISTORY_MAX = 40;
+	private static final Color CHAT = new Color(0xB0, 0x00, 0xA6);
+
+	@Inject
+	private Client client;
+
+	@Inject
+	private TitheFarmAutopilotConfig config;
+
+	@Inject
+	private ConfigManager configManager;
+
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private ClientThread clientThread;
+
+	@Inject
+	private Notifier notifier;
+
+	@Inject
+	private ClientToolbar clientToolbar;
+
+	@Inject
+	private ChatMessageManager chatMessageManager;
+
+	@Inject
+	private StepOverlay stepOverlay;
+
+	@Inject
+	private SceneOverlay sceneOverlay;
+
+	@Inject
+	private SessionOverlay sessionOverlay;
+
+	@Inject
+	private DangerFlashOverlay dangerFlashOverlay;
+
+	private TitheFarmAutopilotPanel panel;
+	private NavigationButton navButton;
+
+	private volatile Farm farm = new Farm(20, Plot.NORMAL_STAGE_TICKS);
+	private volatile Instruction instruction = Instruction.NONE;
+	private volatile boolean inFarm;
+	private volatile boolean nearFarm;
+	private volatile int score = -1;
+	private volatile int points = -1;
+	private volatile int water;
+
+	/** Every patch object in the scene by region tile, so the route can be rebuilt after a style change. */
+	private final Map<Integer, GameObject> scenePlots = new HashMap<>();
+	/** Patch object for each route index (null if not loaded). */
+	private volatile GameObject[] routeObjects = new GameObject[Route.MAX];
+
+	private final Snapshot snap = new Snapshot();
+	private boolean hasDibber;
+	private final Session session = new Session();
+	private final List<LapRecord> history = Collections.synchronizedList(new ArrayList<>());
+	private volatile LapRecord lastLap;
+	private boolean historyLoaded;
+
+	// Alert bookkeeping
+	private final Set<Integer> warnedDying = new HashSet<>();
+	private boolean warnedGrown;
+	private boolean warnedGoal;
+	private int lastFarmingXp = -1;
+	private int panelTick;
+
+	@Provides
+	TitheFarmAutopilotConfig provideConfig(ConfigManager configManager)
+	{
+		return configManager.getConfig(TitheFarmAutopilotConfig.class);
+	}
+
+	@Override
+	protected void startUp()
+	{
+		clientThread.invokeLater(this::rebuildRoute);
+		overlayManager.add(sceneOverlay);
+		overlayManager.add(stepOverlay);
+		overlayManager.add(sessionOverlay);
+		overlayManager.add(dangerFlashOverlay);
+
+		BufferedImage logo = ImageUtil.loadImageResource(TitheFarmAutopilotPlugin.class, "panel_logo.png");
+		BufferedImage icon = ImageUtil.loadImageResource(TitheFarmAutopilotPlugin.class, "panel_icon.png");
+		panel = new TitheFarmAutopilotPanel(this, config, configManager, logo);
+		navButton = NavigationButton.builder()
+			.tooltip("Tithe Farm Autopilot")
+			.icon(icon)
+			.priority(7)
+			.panel(panel)
+			.build();
+		clientToolbar.addNavigation(navButton);
+		historyLoaded = false;
+		if (client.getGameState() == GameState.LOGGED_IN)
+		{
+			loadHistory();
+		}
+	}
+
+	@Override
+	protected void shutDown()
+	{
+		overlayManager.remove(sceneOverlay);
+		overlayManager.remove(stepOverlay);
+		overlayManager.remove(sessionOverlay);
+		overlayManager.remove(dangerFlashOverlay);
+		clientToolbar.removeNavigation(navButton);
+		scenePlots.clear();
+		routeObjects = new GameObject[Route.MAX];
+		instruction = Instruction.NONE;
+		inFarm = false;
+		nearFarm = false;
+		lastFarmingXp = -1;
+	}
+
+	// ------------------------------------------------------------------ events
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged e)
+	{
+		GameState s = e.getGameState();
+		if (s == GameState.LOADING || s == GameState.HOPPING || s == GameState.LOGIN_SCREEN)
+		{
+			scenePlots.clear();
+			routeObjects = new GameObject[Route.MAX];
+		}
+		if (s == GameState.LOGIN_SCREEN || s == GameState.HOPPING)
+		{
+			// Logging out wipes the plants.
+			farm.clear();
+			lastFarmingXp = -1;
+		}
+		if (s == GameState.LOGGED_IN && !historyLoaded)
+		{
+			loadHistory();
+		}
+	}
+
+	@Subscribe
+	public void onGameObjectSpawned(GameObjectSpawned e)
+	{
+		GameObject obj = e.getGameObject();
+		if (PlotIds.isPlot(obj.getId()))
+		{
+			track(obj);
+		}
+	}
+
+	@Subscribe
+	public void onGameObjectDespawned(GameObjectDespawned e)
+	{
+		GameObject obj = e.getGameObject();
+		if (!PlotIds.isPlot(obj.getId()))
+		{
+			return;
+		}
+		scenePlots.values().removeIf(o -> o == obj);
+		GameObject[] objs = routeObjects;
+		for (int i = 0; i < objs.length; i++)
+		{
+			if (objs[i] == obj)
+			{
+				objs[i] = null;
+			}
+		}
+	}
+
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged e)
+	{
+		if (e.getContainerId() == InventoryID.INV)
+		{
+			readInventory(e.getItemContainer());
+		}
+	}
+
+	@Subscribe
+	public void onStatChanged(StatChanged e)
+	{
+		if (e.getSkill() != Skill.FARMING)
+		{
+			return;
+		}
+		int xp = e.getXp();
+		if (lastFarmingXp >= 0 && inFarm && xp > lastFarmingXp)
+		{
+			session.start(System.currentTimeMillis());
+			session.addXp(xp - lastFarmingXp);
+		}
+		lastFarmingXp = xp;
+	}
+
+	@Subscribe
+	public void onConfigChanged(ConfigChanged e)
+	{
+		if (!TitheFarmAutopilotConfig.GROUP.equals(e.getGroup()))
+		{
+			return;
+		}
+		String key = e.getKey();
+		if ("playStyle".equals(key) || "chillPlants".equals(key) || "steadyCutoff16".equals(key))
+		{
+			// Config can change on the Swing thread (side panel); the scene belongs to the client thread.
+			clientThread.invokeLater(this::rebuildRoute);
+		}
+		if ("goal".equals(key))
+		{
+			warnedGoal = false;
+		}
+		refreshPanel();
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick e)
+	{
+		boolean wasInFarm = inFarm;
+		updateLocation();
+		int tick = client.getTickCount();
+
+		if (nearFarm)
+		{
+			score = client.getVarbitValue(Ids.SCORE_VARBIT);
+			points = client.getVarbitValue(Ids.POINTS_VARBIT);
+			session.setPoints(points);
+		}
+		if (wasInFarm && !inFarm)
+		{
+			// Left the farm: the instance and its plants are gone.
+			farm.clear();
+		}
+
+		snap.inFarm = inFarm;
+		// Barehanded planting can't be read from the game, so it's a setting.
+		snap.canPlant = hasDibber || config.barehandedPlanting();
+		snap.tick = tick;
+		int charges = snap.hasGricollerCan ? Math.max(0, client.getVarbitValue(Ids.GRICOLLER_CHARGES_VARBIT)) : 0;
+		water = snap.cansWater + charges;
+		snap.water = water;
+
+		instruction = nearFarm ? Planner.next(farm.getRoute(), farm.getCursor(), snap, config.playStyle(), config.outfitReminder())
+			: Instruction.NONE;
+
+		Farm.Lap lap = farm.takeFinishedLap();
+		if (lap != null)
+		{
+			onLapEnd(lap);
+		}
+		alerts(tick);
+
+		if (++panelTick % 2 == 0)
+		{
+			refreshPanel();
+		}
+	}
+
+	// ------------------------------------------------------------------ tracking
+
+	private void track(GameObject obj)
+	{
+		WorldPoint t = WorldPoint.fromLocalInstance(client, obj.getLocalLocation());
+		if (t == null || t.getRegionID() != Route.REGION)
+		{
+			return;
+		}
+		scenePlots.put(key(t.getRegionX(), t.getRegionY()), obj);
+		apply(obj, t.getRegionX(), t.getRegionY(), client.getTickCount());
+	}
+
+	private void apply(GameObject obj, int rx, int ry, int tick)
+	{
+		Plot p = farm.at(rx, ry);
+		if (p == null)
+		{
+			return;
+		}
+		routeObjects[p.index] = obj;
+		PlotIds.Decoded d = PlotIds.decode(obj.getId());
+		if (d == null)
+		{
+			return;
+		}
+		Plot.Change c = farm.apply(p, d.kind, d.stage, tick);
+		switch (c)
+		{
+			case PLANTED:
+				session.start(System.currentTimeMillis());
+				warnedGrown = false;
+				break;
+			case HARVESTED:
+				session.addHarvest(1);
+				break;
+			case DIED:
+				session.addDeath();
+				break;
+			default:
+				break;
+		}
+	}
+
+	private void rebuildRoute()
+	{
+		PlayStyle style = config.playStyle();
+		int plants = style.plants(config.chillPlants(), config.steadyCutoff16());
+		Farm f = new Farm(plants, style.stageTicks());
+		farm = f;
+		routeObjects = new GameObject[Route.MAX];
+		int tick = client.getTickCount();
+		for (Map.Entry<Integer, GameObject> en : scenePlots.entrySet())
+		{
+			int k = en.getKey();
+			apply(en.getValue(), k / 1000, k % 1000, tick);
+		}
+		f.takeFinishedLap();
+		warnedDying.clear();
+	}
+
+	private static int key(int rx, int ry)
+	{
+		return rx * 1000 + ry;
+	}
+
+	private void updateLocation()
+	{
+		Player me = client.getLocalPlayer();
+		if (me == null)
+		{
+			nearFarm = false;
+			inFarm = false;
+			return;
+		}
+		WorldPoint t = WorldPoint.fromLocalInstance(client, me.getLocalLocation());
+		nearFarm = t != null && t.getRegionID() == Route.REGION;
+		inFarm = nearFarm && client.getTopLevelWorldView().isInstance();
+	}
+
+	private void readInventory(ItemContainer inv)
+	{
+		int seeds = 0;
+		int fruit = 0;
+		int cansWater = 0;
+		int cans = 0;
+		boolean dibber = false;
+		boolean spade = false;
+		boolean outfit = false;
+		boolean fertiliser = false;
+		boolean gricoller = false;
+		for (Item item : inv.getItems())
+		{
+			int id = item.getId();
+			if (id <= 0)
+			{
+				continue;
+			}
+			if (Ids.seedIndex(Ids.SEEDS, id) >= 0)
+			{
+				seeds += item.getQuantity();
+			}
+			else if (Ids.seedIndex(Ids.FRUIT, id) >= 0)
+			{
+				fruit += item.getQuantity();
+			}
+			else if (Ids.cansDoses(id) >= 0)
+			{
+				cans++;
+				cansWater += Ids.cansDoses(id);
+			}
+			else if (id == Ids.GRICOLLER_CAN)
+			{
+				gricoller = true;
+			}
+			else if (id == Ids.DIBBER)
+			{
+				dibber = true;
+			}
+			else if (id == Ids.SPADE)
+			{
+				spade = true;
+			}
+			else if (id == Ids.FERTILISER)
+			{
+				fertiliser = true;
+			}
+			else if (Ids.isOutfit(id))
+			{
+				outfit = true;
+			}
+		}
+		snap.seeds = seeds;
+		snap.fruit = fruit;
+		snap.cansWater = cansWater;
+		snap.cans = cans;
+		snap.hasGricollerCan = gricoller;
+		hasDibber = dibber;
+		snap.hasSpade = spade;
+		snap.outfitInInventory = outfit;
+		snap.hasFertiliser = fertiliser;
+	}
+
+	// ------------------------------------------------------------------ laps and alerts
+
+	private void onLapEnd(Farm.Lap lap)
+	{
+		PlayStyle style = config.playStyle();
+		int plants = Math.max(lap.planted, 1);
+		boolean fert = style.usesFertiliser();
+		int secs = lap.seconds();
+		String grade = Grader.grade(plants, lap.harvested, lap.deaths, secs, fert);
+		String tip = Grader.tip(plants, lap.harvested, lap.deaths, secs, fert, Route.MAX);
+		LapRecord rec = new LapRecord(System.currentTimeMillis(), style.shortName(), plants, lap.harvested, lap.deaths, secs, grade, tip);
+		lastLap = rec;
+		session.addLap(rec);
+		history.add(rec);
+		while (history.size() > HISTORY_MAX)
+		{
+			history.remove(0);
+		}
+		saveHistory();
+		warnedDying.clear();
+		warnedGrown = false;
+		if (config.chatLapSummary())
+		{
+			chat("Lap " + session.getLaps() + ": grade " + grade + " in " + rec.time()
+				+ " (" + lap.harvested + "/" + plants + " harvested). " + tip);
+		}
+	}
+
+	private void alerts(int tick)
+	{
+		if (!inFarm)
+		{
+			return;
+		}
+		if (config.notifyDying() && instruction.getUrgency() == Urgency.NOW && instruction.getTarget() >= 0)
+		{
+			Plot p = farm.getRoute().get(instruction.getTarget());
+			int k = p.index * 10 + p.getStage();
+			if (warnedDying.add(k))
+			{
+				notifier.notify("Tithe Farm: water patch " + p.label() + " now!");
+			}
+		}
+		if (config.notifyGrown() && !warnedGrown && farm.isLapRunning())
+		{
+			boolean allGrown = true;
+			for (Plot p : farm.getRoute())
+			{
+				if (p.getKind() != PlotKind.GROWN && p.getKind() != PlotKind.EMPTY)
+				{
+					allGrown = false;
+					break;
+				}
+			}
+			if (allGrown)
+			{
+				warnedGrown = true;
+				notifier.notify("Tithe Farm: everything is grown, time to harvest");
+			}
+		}
+		int goal = config.goal().points();
+		if (config.notifyGoal() && !warnedGoal && goal > 0 && points >= goal && session.getPoints() > 0)
+		{
+			warnedGoal = true;
+			notifier.notify("Tithe Farm: you have " + points + " points, enough for " + config.goal());
+			chat("Goal reached: " + config.goal() + ". Spend it at Farmer Gricoller.");
+		}
+	}
+
+	private void chat(String text)
+	{
+		String msg = new ChatMessageBuilder()
+			.append(CHAT, "[Tithe Farm Autopilot] ")
+			.append(text)
+			.build();
+		chatMessageManager.queue(QueuedMessage.builder()
+			.type(ChatMessageType.CONSOLE)
+			.runeLiteFormattedMessage(msg)
+			.build());
+	}
+
+	// ------------------------------------------------------------------ history
+
+	private void loadHistory()
+	{
+		String raw = configManager.getRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_HISTORY);
+		history.clear();
+		if (raw != null && !raw.isEmpty())
+		{
+			for (String line : raw.split("\n"))
+			{
+				LapRecord r = LapRecord.decode(line);
+				if (r != null)
+				{
+					history.add(r);
+				}
+			}
+		}
+		lastLap = history.isEmpty() ? null : history.get(history.size() - 1);
+		historyLoaded = configManager.getRSProfileKey() != null;
+	}
+
+	private void saveHistory()
+	{
+		StringBuilder sb = new StringBuilder();
+		synchronized (history)
+		{
+			for (LapRecord r : history)
+			{
+				if (sb.length() > 0)
+				{
+					sb.append('\n');
+				}
+				sb.append(r.encode());
+			}
+		}
+		configManager.setRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_HISTORY, sb.toString());
+	}
+
+	public void resetSession()
+	{
+		session.reset(0);
+		warnedGoal = false;
+		refreshPanel();
+	}
+
+	private void refreshPanel()
+	{
+		TitheFarmAutopilotPanel p = panel;
+		if (p != null)
+		{
+			SwingUtilities.invokeLater(p::refresh);
+		}
+	}
+
+	// ------------------------------------------------------------------ getters for overlays and panel
+
+	public Farm getFarm()
+	{
+		return farm;
+	}
+
+	public Instruction getInstruction()
+	{
+		return instruction;
+	}
+
+	public boolean isInFarm()
+	{
+		return inFarm;
+	}
+
+	public boolean isNearFarm()
+	{
+		return nearFarm;
+	}
+
+	public int getScore()
+	{
+		return score;
+	}
+
+	public int getPoints()
+	{
+		return points;
+	}
+
+	public int getWater()
+	{
+		return water;
+	}
+
+	public Session getSession()
+	{
+		return session;
+	}
+
+	public LapRecord getLastLap()
+	{
+		return lastLap;
+	}
+
+	public List<LapRecord> getHistory()
+	{
+		synchronized (history)
+		{
+			return new ArrayList<>(history);
+		}
+	}
+
+	public GameObject objectFor(int index)
+	{
+		GameObject[] objs = routeObjects;
+		return index >= 0 && index < objs.length ? objs[index] : null;
+	}
+}
