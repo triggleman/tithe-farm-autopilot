@@ -1,3 +1,5 @@
+![Tithe Farm Autopilot](banner.png)
+
 # Tithe Farm Autopilot
 
 A RuneLite plugin that walks you through the Tithe Farm minigame: which patch to plant, water or
