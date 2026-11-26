@@ -52,10 +52,10 @@ public interface TitheFarmAutopilotConfig extends Config
 	}
 
 	@ConfigItem(keyName = "goal", name = "Points goal", position = 3, section = styleSection,
-		description = "What you're saving Tithe points for. Shows laps and fruit left.")
+		description = "What you're saving Tithe points for. 'Rewards planner' follows the side panel's planner: the next reward you don't own.")
 	default Goal goal()
 	{
-		return Goal.GRICOLLERS_CAN;
+		return Goal.REWARDS_PLANNER;
 	}
 
 	@ConfigItem(keyName = "outfitReminder", name = "Outfit swap reminder", position = 4, section = styleSection,

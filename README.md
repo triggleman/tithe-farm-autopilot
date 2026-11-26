@@ -39,8 +39,18 @@ the south-east, then up the middle). Fewer plants means more slack between water
   plants can't die.
 - **Farmer's outfit reminder**: wear light gear while planting, swap to the outfit to harvest and
   deposit (where its XP boost counts).
-- **Points goal**: Gricoller's can, farmer's outfit, seed box, herb sack or every unlock, with
-  points, fruit and laps left. Shows the 75th-fruit bonus coming up in your sack.
+- **Seed picker**: reads your Farming level and tells you which seed to take at the table
+  (Golovanova 34, Bologano 54, Logavano 74), highlighting the table. It notices boosts ("plant
+  before it wears off"), warns if a boost wore off before you finished planting, and says when a
+  small boost would unlock the next seed.
+- **Rewards planner**: every permanent reward from Farmer Gricoller (1,150 points in all) in the
+  order you want them. Ticks off what you own automatically (bag, worn gear and bank), shows the
+  running total, what you can buy now, and the points, laps and time left for each one at your
+  pace. Move rewards up with ▲. The herb sack waits until you have 58 Herblore.
+- **Points goal**: follow the planner (default), or pick a single reward. Shows the 75th-fruit
+  bonus coming up in your sack.
+- **Errand highlights**: the seed table, the sack or the nearest water barrel light up when the
+  step sends you there.
 - **Lap grades**: S to F from lap time and plants lost, with a tip. Session XP/hr, points/hr and
   recent laps in the side panel.
 - **Alerts**: plant about to die (red screen flash + notification), all grown, goal reached.

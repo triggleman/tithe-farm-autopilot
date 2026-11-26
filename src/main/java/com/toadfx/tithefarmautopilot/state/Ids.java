@@ -1,5 +1,6 @@
 package com.toadfx.tithefarmautopilot.state;
 
+import com.toadfx.tithefarmautopilot.logic.Reward;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.VarbitID;
@@ -41,6 +42,48 @@ public final class Ids
 
 	private Ids()
 	{
+	}
+
+	/** Which planner reward an item proves you own, or null. */
+	public static Reward rewardFor(int itemId)
+	{
+		switch (itemId)
+		{
+			case ItemID.ZEAH_WATERINGCAN:
+				return Reward.GRICOLLERS_CAN;
+			case ItemID.TITHE_REWARD_HAT_MALE:
+			case ItemID.TITHE_REWARD_HAT_FEMALE:
+				return Reward.FARMERS_HAT;
+			case ItemID.TITHE_REWARD_TORSO_MALE:
+			case ItemID.TITHE_REWARD_TORSO_FEMALE:
+				return Reward.FARMERS_JACKET;
+			case ItemID.TITHE_REWARD_LEGS_MALE:
+			case ItemID.TITHE_REWARD_LEGS_FEMALE:
+				return Reward.FARMERS_TROUSERS;
+			case ItemID.TITHE_REWARD_FEET_MALE:
+			case ItemID.TITHE_REWARD_FEET_FEMALE:
+				return Reward.FARMERS_BOOTS;
+			case ItemID.SEED_BOX:
+			case ItemID.SEED_BOX_OPEN:
+				return Reward.SEED_BOX;
+			case ItemID.SLAYER_HERB_SACK:
+			case ItemID.SLAYER_HERB_SACK_OPEN:
+				return Reward.HERB_SACK;
+			default:
+				return null;
+		}
+	}
+
+	public static boolean isBarrel(int objectId)
+	{
+		for (int id : BARRELS)
+		{
+			if (id == objectId)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static int cansDoses(int itemId)

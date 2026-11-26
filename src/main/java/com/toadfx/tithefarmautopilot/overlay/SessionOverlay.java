@@ -3,7 +3,6 @@ package com.toadfx.tithefarmautopilot.overlay;
 import com.toadfx.tithefarmautopilot.TitheFarmAutopilotConfig;
 import com.toadfx.tithefarmautopilot.TitheFarmAutopilotPlugin;
 import com.toadfx.tithefarmautopilot.coach.Session;
-import com.toadfx.tithefarmautopilot.logic.Goal;
 import com.toadfx.tithefarmautopilot.logic.Rewards;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -56,17 +55,18 @@ public class SessionOverlay extends OverlayPanel
 		{
 			line("Points", QuantityFormatter.formatNumber(points), Color.WHITE);
 		}
-		Goal goal = config.goal();
-		if (goal.points() > 0 && points >= 0)
+		int target = plugin.getGoalTarget();
+		if (target > 0 && points >= 0)
 		{
-			int left = goal.points() - points;
+			int left = target - points;
+			line("Next", plugin.getGoalName(), Color.WHITE);
 			if (left <= 0)
 			{
-				line("Goal", "ready!", config.harvestColor());
+				line("Points", "buy it now!", config.harvestColor());
 			}
 			else
 			{
-				line("Goal left", left + " pts", Color.WHITE);
+				line("Points left", String.valueOf(left), Color.WHITE);
 				line("Laps left", "~" + Rewards.lapsFor(left, plugin.getFarm().size()), Color.LIGHT_GRAY);
 			}
 		}

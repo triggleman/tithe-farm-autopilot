@@ -18,4 +18,10 @@ public final class Snapshot
 	/** Farmer's outfit pieces in the inventory (owned but not worn). */
 	public boolean outfitInInventory;
 	public boolean hasFertiliser;
+	/** Farming level including boosts (-1 if unknown). Seeds need it when taken AND when planted. */
+	public int farmingLevel = -1;
+	/** Real (unboosted) Farming level, -1 if unknown. */
+	public int realFarmingLevel = -1;
+	/** Best seed kind in the inventory: 0 Golovanova, 1 Bologano, 2 Logavano, -1 none. */
+	public int seedTier = -1;
 }

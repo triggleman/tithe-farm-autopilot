@@ -30,8 +30,9 @@ public final class Planner
 	{
 		if (!s.inFarm)
 		{
+			String seed = seedAdvice(s);
 			return new Instruction(Action.ENTER, -1, "Enter the Tithe Farm",
-				"Bring a seed dibber, a spade and " + cansText(route.size()) + ".", Urgency.CALM);
+				"Bring a seed dibber, a spade and " + cansText(route.size()) + "." + (seed.isEmpty() ? "" : " " + seed), Urgency.CALM);
 		}
 		int tick = s.tick;
 		int n = route.size();
@@ -110,8 +111,14 @@ public final class Planner
 			}
 			if (s.seeds <= 0)
 			{
-				return new Instruction(Action.GET_SEEDS, -1, "Take seeds from the table",
-					"Pick the best seed for your Farming level.", Urgency.CALM);
+				int best = Rewards.bestSeed(s.farmingLevel);
+				if (best < 0 && s.farmingLevel >= 0)
+				{
+					return new Instruction(Action.GET_SEEDS, -1, "You need 34 Farming",
+						"Tithe Farm seeds start at 34 Farming (you have " + s.farmingLevel + "). A boost works.", Urgency.SOON);
+				}
+				String title = best < 0 ? "Take seeds from the table" : "Take " + Rewards.SEED_NAMES[best] + " seeds";
+				return new Instruction(Action.GET_SEEDS, -1, title, seedAdvice(s), Urgency.CALM);
 			}
 			if (style.usesFertiliser() && !s.hasFertiliser)
 			{
@@ -120,8 +127,17 @@ public final class Planner
 			}
 		}
 
+		// Held seeds need the level when planting too: a boost that wore off stops you.
+		boolean seedsTooHigh = s.seedTier >= 0 && s.farmingLevel >= 0 && s.farmingLevel < Rewards.SEED_LEVELS[s.seedTier];
+		if (seedsTooHigh && empty > 0 && grown == 0 && maxStage <= 2)
+		{
+			return new Instruction(Action.GET_SEEDS, -1, "Boost wore off",
+				Rewards.SEED_NAMES[s.seedTier] + " needs " + Rewards.SEED_LEVELS[s.seedTier] + " Farming to plant (you're "
+					+ s.farmingLevel + "). Boost again or finish the lap.", Urgency.SOON);
+		}
+
 		// 3. Planting continues while the lap is young and nothing has finished.
-		boolean planting = empty > 0 && grown == 0 && maxStage <= 2 && s.seeds > 0 && s.canPlant
+		boolean planting = empty > 0 && grown == 0 && maxStage <= 2 && s.seeds > 0 && s.canPlant && !seedsTooHigh
 			&& s.water >= wateringsLeft + 3;
 
 		// 4. Outfit swap right before harvesting.
@@ -158,8 +174,14 @@ public final class Planner
 					if (planting)
 					{
 						String how = style.usesFertiliser() ? "Plant, fertilise and water it" : "Plant it, then water it straight away";
+						String upgrade = "";
+						int best = Rewards.bestSeed(s.farmingLevel);
+						if (s.seedTier >= 0 && best > s.seedTier)
+						{
+							upgrade = " · Take " + Rewards.SEED_NAMES[best] + " next visit";
+						}
 						return new Instruction(Action.PLANT, i, "Plant patch " + p.label(),
-							how + " (" + (n - empty + 1) + "/" + n + ")", Urgency.CALM);
+							how + " (" + (n - empty + 1) + "/" + n + ")" + upgrade, Urgency.CALM);
 					}
 					break;
 				default:
@@ -198,6 +220,35 @@ public final class Planner
 			return new Instruction(Action.FILL_CANS, -1, "Refill for next lap", next, Urgency.CALM);
 		}
 		return new Instruction(Action.WAIT, soonest.index, "Wait", next, Urgency.CALM);
+	}
+
+	/**
+	 * Which seed to take at the table for your Farming level, e.g. "Farming 76: take Logavano (74+),
+	 * 23 XP per fruit". Mentions a boost if the boosted level is what unlocks it.
+	 */
+	public static String seedAdvice(Snapshot s)
+	{
+		int best = Rewards.bestSeed(s.farmingLevel);
+		if (best < 0)
+		{
+			return "";
+		}
+		String text = "Farming " + s.farmingLevel + ": take " + Rewards.SEED_NAMES[best] + " ("
+			+ Rewards.SEED_LEVELS[best] + "+), " + (int) Rewards.XP_PER_FRUIT[best] + " XP per fruit.";
+		int unboosted = Rewards.bestSeed(s.realFarmingLevel);
+		if (s.realFarmingLevel >= 0 && unboosted < best)
+		{
+			text += " That's boosted: plant before it wears off.";
+		}
+		else if (best < Rewards.SEED_LEVELS.length - 1 && s.farmingLevel >= 0)
+		{
+			int next = Rewards.SEED_LEVELS[best + 1];
+			if (next - s.farmingLevel <= 5)
+			{
+				text += " A +" + (next - s.farmingLevel) + " boost unlocks " + Rewards.SEED_NAMES[best + 1] + ".";
+			}
+		}
+		return text;
 	}
 
 	private static String stageText(Plot p, int tick)

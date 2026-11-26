@@ -109,6 +109,60 @@ public class PlannerTest
 	}
 
 	@Test
+	public void picksSeedsForYourLevel()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		s.seeds = 0;
+		s.farmingLevel = 76;
+		s.realFarmingLevel = 76;
+		Instruction i = Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true);
+		assertEquals(Action.GET_SEEDS, i.getAction());
+		assertEquals("Take Logavano seeds", i.getTitle());
+
+		s.farmingLevel = 55;
+		s.realFarmingLevel = 52;
+		i = Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true);
+		assertEquals("Take Bologano seeds", i.getTitle());
+		assertTrue(i.getDetail().contains("boosted"));
+
+		s.farmingLevel = 70;
+		s.realFarmingLevel = 70;
+		assertTrue(Planner.seedAdvice(s).contains("+4 boost unlocks Logavano"));
+
+		s.farmingLevel = 30;
+		s.realFarmingLevel = 30;
+		assertEquals("You need 34 Farming", Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getTitle());
+	}
+
+	@Test
+	public void boostWoreOffStopsPlanting()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		s.seedTier = 2;
+		s.farmingLevel = 72;
+		s.realFarmingLevel = 72;
+		Instruction i = Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true);
+		assertEquals("Boost wore off", i.getTitle());
+		s.farmingLevel = 74;
+		assertEquals(Action.PLANT, Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true).getAction());
+	}
+
+	@Test
+	public void suggestsBetterSeedNextVisit()
+	{
+		Farm f = seen(20, 100);
+		Snapshot s = ready();
+		s.seedTier = 1;
+		s.farmingLevel = 80;
+		s.realFarmingLevel = 80;
+		Instruction i = Planner.next(f.getRoute(), -1, s, PlayStyle.STEADY, true);
+		assertEquals(Action.PLANT, i.getAction());
+		assertTrue(i.getDetail().contains("Take Logavano next visit"));
+	}
+
+	@Test
 	public void secsFormat()
 	{
 		assertEquals("0:36", Planner.secs(60));

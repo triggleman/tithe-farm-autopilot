@@ -11,6 +11,9 @@ import com.toadfx.tithefarmautopilot.logic.Planner;
 import com.toadfx.tithefarmautopilot.logic.Plot;
 import com.toadfx.tithefarmautopilot.logic.PlotIds;
 import com.toadfx.tithefarmautopilot.logic.PlotKind;
+import com.toadfx.tithefarmautopilot.logic.Reward;
+import com.toadfx.tithefarmautopilot.logic.RewardPlan;
+import com.toadfx.tithefarmautopilot.logic.Rewards;
 import com.toadfx.tithefarmautopilot.logic.Route;
 import com.toadfx.tithefarmautopilot.logic.Snapshot;
 import com.toadfx.tithefarmautopilot.logic.Urgency;
@@ -23,6 +26,7 @@ import com.toadfx.tithefarmautopilot.ui.TitheFarmAutopilotPanel;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -70,6 +74,8 @@ import net.runelite.client.util.ImageUtil;
 public class TitheFarmAutopilotPlugin extends Plugin
 {
 	private static final String KEY_HISTORY = "history";
+	private static final String KEY_ORDER = "rewardOrder";
+	private static final String KEY_OWNED = "rewardsOwned";
 	private static final int HISTORY_MAX = 40;
 	private static final Color CHAT = new Color(0xB0, 0x00, 0xA6);
 
@@ -126,6 +132,20 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	private volatile GameObject[] routeObjects = new GameObject[Route.MAX];
 
 	private final Snapshot snap = new Snapshot();
+	private volatile int herblore = -1;
+	private volatile int farmingBoosted = -1;
+	private volatile int farmingReal = -1;
+
+	// Rewards planner (saved per RuneScape account)
+	private volatile List<Reward> rewardOrder = RewardPlan.DEFAULT_ORDER;
+	private final Set<Reward> owned = Collections.synchronizedSet(EnumSet.noneOf(Reward.class));
+	private int lastGoalTarget = -1;
+	private volatile List<RewardPlan.Row> rewardPlan = Collections.emptyList();
+
+	// Things to point at: the seed table, the sack and the water barrels.
+	private volatile GameObject seedTable;
+	private volatile GameObject sack;
+	private final List<GameObject> barrels = Collections.synchronizedList(new ArrayList<>());
 	private boolean hasDibber;
 	private final Session session = new Session();
 	private final List<LapRecord> history = Collections.synchronizedList(new ArrayList<>());
@@ -197,6 +217,9 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		{
 			scenePlots.clear();
 			routeObjects = new GameObject[Route.MAX];
+			seedTable = null;
+			sack = null;
+			barrels.clear();
 		}
 		if (s == GameState.LOGIN_SCREEN || s == GameState.HOPPING)
 		{
@@ -214,9 +237,22 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	public void onGameObjectSpawned(GameObjectSpawned e)
 	{
 		GameObject obj = e.getGameObject();
-		if (PlotIds.isPlot(obj.getId()))
+		int id = obj.getId();
+		if (PlotIds.isPlot(id))
 		{
 			track(obj);
+		}
+		else if (id == Ids.SEED_TABLE)
+		{
+			seedTable = obj;
+		}
+		else if (id == Ids.SACK || id == Ids.SACK_EMPTY)
+		{
+			sack = obj;
+		}
+		else if (Ids.isBarrel(id))
+		{
+			barrels.add(obj);
 		}
 	}
 
@@ -224,6 +260,15 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	public void onGameObjectDespawned(GameObjectDespawned e)
 	{
 		GameObject obj = e.getGameObject();
+		if (obj == seedTable)
+		{
+			seedTable = null;
+		}
+		if (obj == sack)
+		{
+			sack = null;
+		}
+		barrels.remove(obj);
 		if (!PlotIds.isPlot(obj.getId()))
 		{
 			return;
@@ -242,9 +287,14 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged e)
 	{
-		if (e.getContainerId() == InventoryID.INV)
+		int id = e.getContainerId();
+		if (id == InventoryID.INV)
 		{
 			readInventory(e.getItemContainer());
+		}
+		if (id == InventoryID.INV || id == InventoryID.WORN || id == InventoryID.BANK)
+		{
+			findOwnedRewards(e.getItemContainer());
 		}
 	}
 
@@ -303,6 +353,11 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			farm.clear();
 		}
 
+		farmingBoosted = client.getBoostedSkillLevel(Skill.FARMING);
+		farmingReal = client.getRealSkillLevel(Skill.FARMING);
+		herblore = client.getRealSkillLevel(Skill.HERBLORE);
+		snap.farmingLevel = farmingBoosted;
+		snap.realFarmingLevel = farmingReal;
 		snap.inFarm = inFarm;
 		// Barehanded planting can't be read from the game, so it's a setting.
 		snap.canPlant = hasDibber || config.barehandedPlanting();
@@ -314,6 +369,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		instruction = nearFarm ? Planner.next(farm.getRoute(), farm.getCursor(), snap, config.playStyle(), config.outfitReminder())
 			: Instruction.NONE;
 
+		updateRewardPlan();
 		Farm.Lap lap = farm.takeFinishedLap();
 		if (lap != null)
 		{
@@ -410,6 +466,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	private void readInventory(ItemContainer inv)
 	{
 		int seeds = 0;
+		int seedTier = -1;
 		int fruit = 0;
 		int cansWater = 0;
 		int cans = 0;
@@ -428,6 +485,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			if (Ids.seedIndex(Ids.SEEDS, id) >= 0)
 			{
 				seeds += item.getQuantity();
+				seedTier = Math.max(seedTier, Ids.seedIndex(Ids.SEEDS, id));
 			}
 			else if (Ids.seedIndex(Ids.FRUIT, id) >= 0)
 			{
@@ -460,6 +518,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			}
 		}
 		snap.seeds = seeds;
+		snap.seedTier = seedTier;
 		snap.fruit = fruit;
 		snap.cansWater = cansWater;
 		snap.cans = cans;
@@ -530,12 +589,17 @@ public class TitheFarmAutopilotPlugin extends Plugin
 				notifier.notify("Tithe Farm: everything is grown, time to harvest");
 			}
 		}
-		int goal = config.goal().points();
+		int goal = getGoalTarget();
+		if (goal != lastGoalTarget)
+		{
+			lastGoalTarget = goal;
+			warnedGoal = false;
+		}
 		if (config.notifyGoal() && !warnedGoal && goal > 0 && points >= goal && session.getPoints() > 0)
 		{
 			warnedGoal = true;
-			notifier.notify("Tithe Farm: you have " + points + " points, enough for " + config.goal());
-			chat("Goal reached: " + config.goal() + ". Spend it at Farmer Gricoller.");
+			notifier.notify("Tithe Farm: you have " + points + " points, enough for " + getGoalName());
+			chat("Goal reached: " + getGoalName() + ". Spend it at Farmer Gricoller.");
 		}
 	}
 
@@ -569,6 +633,12 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			}
 		}
 		lastLap = history.isEmpty() ? null : history.get(history.size() - 1);
+		rewardOrder = RewardPlan.decodeOrder(configManager.getRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_ORDER));
+		synchronized (owned)
+		{
+			owned.clear();
+			owned.addAll(RewardPlan.decodeOwned(configManager.getRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_OWNED)));
+		}
 		historyLoaded = configManager.getRSProfileKey() != null;
 	}
 
@@ -603,6 +673,192 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		{
 			SwingUtilities.invokeLater(p::refresh);
 		}
+	}
+
+	// ------------------------------------------------------------------ rewards planner
+
+	private void findOwnedRewards(ItemContainer c)
+	{
+		List<Reward> found = new ArrayList<>();
+		for (Item item : c.getItems())
+		{
+			Reward r = Ids.rewardFor(item.getId());
+			if (r != null && !owned.contains(r) && !found.contains(r))
+			{
+				found.add(r);
+			}
+		}
+		if (found.isEmpty())
+		{
+			return;
+		}
+		owned.addAll(found);
+		saveRewards();
+		for (Reward r : found)
+		{
+			chat("Rewards planner: marked " + r.displayName() + " as owned.");
+		}
+		refreshPanel();
+	}
+
+	/** Ticks a reward on or off by hand (auto-weed can't be seen, and items can be dropped). */
+	public void toggleOwned(Reward r)
+	{
+		if (!owned.remove(r))
+		{
+			owned.add(r);
+		}
+		saveRewards();
+		updateRewardPlan();
+		refreshPanel();
+	}
+
+	public void moveRewardUp(Reward r)
+	{
+		rewardOrder = RewardPlan.moveUp(rewardOrder, r);
+		saveRewards();
+		updateRewardPlan();
+		refreshPanel();
+	}
+
+	public void resetRewardOrder()
+	{
+		rewardOrder = RewardPlan.DEFAULT_ORDER;
+		saveRewards();
+		updateRewardPlan();
+		refreshPanel();
+	}
+
+	private void saveRewards()
+	{
+		if (configManager.getRSProfileKey() == null)
+		{
+			return;
+		}
+		configManager.setRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_ORDER, RewardPlan.encodeOrder(rewardOrder));
+		synchronized (owned)
+		{
+			configManager.setRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_OWNED, RewardPlan.encodeOwned(owned));
+		}
+	}
+
+	/** Your points rate: this session's once you've done a lap, else estimated from your laps or the style's target. */
+	public double getPointsPerHour()
+	{
+		long now = System.currentTimeMillis();
+		if (session.getLaps() >= 1 && session.perHour(session.getPoints(), now) > 0)
+		{
+			return session.perHour(session.getPoints(), now);
+		}
+		PlayStyle style = config.playStyle();
+		int plants = farm.size();
+		int total = 0;
+		int count = 0;
+		for (LapRecord r : getHistory())
+		{
+			if (r.style.equals(style.shortName()) && r.plants == plants && r.deaths == 0)
+			{
+				total += r.seconds;
+				count++;
+			}
+		}
+		int lapSecs = count > 0 ? total / count : Grader.targetSeconds(plants, style.usesFertiliser()) + 20;
+		return RewardPlan.estimatePointsPerHour(plants, lapSecs);
+	}
+
+	public List<RewardPlan.Row> getRewardPlan()
+	{
+		return rewardPlan;
+	}
+
+	private void updateRewardPlan()
+	{
+		Set<Reward> mine;
+		synchronized (owned)
+		{
+			mine = EnumSet.noneOf(Reward.class);
+			mine.addAll(owned);
+		}
+		rewardPlan = RewardPlan.plan(rewardOrder, mine, points, herblore, farm.size(), getPointsPerHour());
+	}
+
+	/** Total points to reach for the goal (absolute), or 0 for none. */
+	public int getGoalTarget()
+	{
+		if (config.goal() == com.toadfx.tithefarmautopilot.logic.Goal.REWARDS_PLANNER)
+		{
+			RewardPlan.Row next = RewardPlan.next(getRewardPlan());
+			return next == null ? 0 : next.cumulative;
+		}
+		return config.goal().points();
+	}
+
+	public String getGoalName()
+	{
+		if (config.goal() == com.toadfx.tithefarmautopilot.logic.Goal.REWARDS_PLANNER)
+		{
+			RewardPlan.Row next = RewardPlan.next(getRewardPlan());
+			return next == null ? "Plan done" : next.reward.displayName();
+		}
+		return config.goal().displayName();
+	}
+
+	public String getSeedAdvice()
+	{
+		Snapshot s = new Snapshot();
+		s.farmingLevel = farmingBoosted;
+		s.realFarmingLevel = farmingReal;
+		return Planner.seedAdvice(s);
+	}
+
+	public int getFarmingLevel()
+	{
+		return farmingBoosted;
+	}
+
+	public int getBestSeed()
+	{
+		return Rewards.bestSeed(farmingBoosted);
+	}
+
+	/** The object the current step points at outside the patches (table, sack, barrel), or null. */
+	public GameObject getErrandObject()
+	{
+		switch (instruction.getAction())
+		{
+			case GET_SEEDS:
+				return seedTable;
+			case DEPOSIT:
+				return sack;
+			case FILL_CANS:
+				return nearestBarrel();
+			default:
+				return null;
+		}
+	}
+
+	private GameObject nearestBarrel()
+	{
+		Player me = client.getLocalPlayer();
+		if (me == null)
+		{
+			return null;
+		}
+		GameObject best = null;
+		int bestDist = Integer.MAX_VALUE;
+		synchronized (barrels)
+		{
+			for (GameObject b : barrels)
+			{
+				int d = b.getLocalLocation().distanceTo(me.getLocalLocation());
+				if (d < bestDist)
+				{
+					bestDist = d;
+					best = b;
+				}
+			}
+		}
+		return best;
 	}
 
 	// ------------------------------------------------------------------ getters for overlays and panel

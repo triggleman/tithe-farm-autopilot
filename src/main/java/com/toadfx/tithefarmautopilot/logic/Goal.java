@@ -3,6 +3,7 @@ package com.toadfx.tithefarmautopilot.logic;
 /** What you're saving Tithe points for. Costs from Farmer Gricoller's shop (OSRS Wiki). */
 public enum Goal
 {
+	REWARDS_PLANNER("Rewards planner (next item)", 0),
 	GRICOLLERS_CAN("Gricoller's can", 200),
 	FARMERS_OUTFIT("Farmer's outfit", 400),
 	SEED_BOX("Seed box", 250),
@@ -29,5 +30,10 @@ public enum Goal
 	public String toString()
 	{
 		return name + (points > 0 ? " (" + points + ")" : "");
+	}
+
+	public String displayName()
+	{
+		return name;
 	}
 }

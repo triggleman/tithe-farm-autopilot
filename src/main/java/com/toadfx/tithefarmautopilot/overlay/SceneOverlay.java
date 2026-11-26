@@ -12,6 +12,7 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
+import java.awt.Shape;
 import java.util.List;
 import javax.inject.Inject;
 import net.runelite.api.Client;
@@ -54,6 +55,22 @@ public class SceneOverlay extends Overlay
 		Instruction step = plugin.getInstruction();
 		int tick = client.getTickCount();
 		g.setFont(FontManager.getRunescapeBoldFont());
+
+		// The seed table, sack or barrel when the step is an errand.
+		GameObject errand = plugin.getErrandObject();
+		if (errand != null && config.highlightTarget())
+		{
+			Shape hull = errand.getConvexHull();
+			if (hull != null)
+			{
+				Color t = config.targetColor();
+				g.setColor(new Color(t.getRed(), t.getGreen(), t.getBlue(), 50));
+				g.fill(hull);
+				g.setColor(t);
+				g.setStroke(new BasicStroke(2.5f));
+				g.draw(hull);
+			}
+		}
 
 		for (Plot p : route)
 		{

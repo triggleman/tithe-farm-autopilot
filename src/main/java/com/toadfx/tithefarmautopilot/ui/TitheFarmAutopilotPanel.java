@@ -7,6 +7,8 @@ import com.toadfx.tithefarmautopilot.coach.Session;
 import com.toadfx.tithefarmautopilot.logic.Goal;
 import com.toadfx.tithefarmautopilot.logic.Instruction;
 import com.toadfx.tithefarmautopilot.logic.PlayStyle;
+import com.toadfx.tithefarmautopilot.logic.Reward;
+import com.toadfx.tithefarmautopilot.logic.RewardPlan;
 import com.toadfx.tithefarmautopilot.logic.Rewards;
 import com.toadfx.tithefarmautopilot.logic.Urgency;
 import java.awt.BorderLayout;
@@ -19,6 +21,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -48,6 +51,9 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 	private final JComboBox<PlayStyle> styleBox = new JComboBox<>(PlayStyle.values());
 	private final JComboBox<Goal> goalBox = new JComboBox<>(Goal.values());
 	private final JLabel styleNote = new JLabel();
+	private final JLabel seedNote = new JLabel();
+	private final JPanel planRows = new JPanel();
+	private String planSignature = "";
 	private final JLabel stepTitle = new JLabel();
 	private final JLabel stepDetail = new JLabel();
 	private final JPanel goalRows = new JPanel();
@@ -93,7 +99,9 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 		stepCard.add(stepDetail);
 		content.add(section("Next step", stepCard));
 
-		content.add(section("Points goal", rows(goalRows)));
+		content.add(section("Points", rows(goalRows)));
+		JPanel planCard = rows(planRows);
+		content.add(section("Rewards planner", planCard));
 		content.add(section("Session", rows(sessionRows)));
 		content.add(section("Last lap", rows(lastRows)));
 		content.add(section("Recent laps", rows(historyRows)));
@@ -149,6 +157,11 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 		p.add(Box.createVerticalStrut(4));
 		p.add(styleNote);
 		p.add(Box.createVerticalStrut(6));
+		seedNote.setFont(FontManager.getRunescapeSmallFont());
+		seedNote.setForeground(GOOD);
+		seedNote.setAlignmentX(Component.LEFT_ALIGNMENT);
+		p.add(seedNote);
+		p.add(Box.createVerticalStrut(6));
 		p.add(small("Saving for"));
 		p.add(goalBox);
 		return p;
@@ -163,6 +176,10 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 		syncing = false;
 		int plants = plugin.getFarm().size();
 		styleNote.setText(html(config.playStyle().description() + ". " + plants + " plants a lap."));
+		String seed = plugin.getSeedAdvice();
+		seedNote.setText(html(seed.isEmpty()
+			? (plugin.getFarmingLevel() > 0 ? "You need 34 Farming for Tithe Farm (you have " + plugin.getFarmingLevel() + ")" : "Log in to see which seed to take")
+			: seed));
 
 		Instruction step = plugin.getInstruction();
 		stepTitle.setText(html(step.isEmpty() ? "Head to the Tithe Farm (Hosidius)" : step.getTitle()));
@@ -172,7 +189,6 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 		long now = System.currentTimeMillis();
 		goalRows.removeAll();
 		int points = plugin.getPoints();
-		Goal goal = config.goal();
 		if (points < 0)
 		{
 			addRow(goalRows, "Points show once you're at the farm", "", MUTED);
@@ -180,21 +196,18 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 		else
 		{
 			addRow(goalRows, "Points", QuantityFormatter.formatNumber(points), Color.WHITE);
-			if (goal.points() > 0)
+			int target = plugin.getGoalTarget();
+			if (target > 0)
 			{
-				int left = goal.points() - points;
-				if (left <= 0)
+				int left = target - points;
+				addRow(goalRows, "Next: " + plugin.getGoalName(), left <= 0 ? "ready!" : left + " pts", left <= 0 ? GOOD : Color.WHITE);
+				if (left > 0)
 				{
-					addRow(goalRows, goal.toString(), "ready!", GOOD);
-				}
-				else
-				{
-					addRow(goalRows, "Points left", String.valueOf(left), Color.WHITE);
-					addRow(goalRows, "Fruit left", String.valueOf(Rewards.fruitFor(left)), MUTED);
 					addRow(goalRows, "Laps left (" + plants + " plants)", String.valueOf(Rewards.lapsFor(left, plants)), MUTED);
 				}
 			}
 		}
+		refreshPlan();
 
 		sessionRows.removeAll();
 		Session s = plugin.getSession();
@@ -253,6 +266,134 @@ public class TitheFarmAutopilotPanel extends PluginPanel
 
 		revalidate();
 		repaint();
+	}
+
+	/** Rebuilds the planner rows only when something changed, so the tick boxes stay clickable. */
+	private void refreshPlan()
+	{
+		List<RewardPlan.Row> plan = plugin.getRewardPlan();
+		double pph = plugin.getPointsPerHour();
+		StringBuilder sig = new StringBuilder();
+		for (RewardPlan.Row r : plan)
+		{
+			sig.append(r.reward).append(r.status).append(r.pointsLeft).append(r.minutesLeft).append(';');
+		}
+		if (sig.toString().equals(planSignature))
+		{
+			return;
+		}
+		planSignature = sig.toString();
+		planRows.removeAll();
+
+		if (plan.isEmpty())
+		{
+			addRow(planRows, "Log in to plan your rewards", "", MUTED);
+			return;
+		}
+		boolean first = true;
+		for (RewardPlan.Row r : plan)
+		{
+			planRows.add(planRow(r, first));
+			first = false;
+		}
+		int left = RewardPlan.pointsLeftForAll(plan);
+		planRows.add(Box.createVerticalStrut(4));
+		if (left > 0)
+		{
+			addRow(planRows, "Everything left", left + " pts", Color.WHITE);
+			if (pph > 0)
+			{
+				addRow(planRows, "At ~" + (int) Math.round(pph) + " pts/hr", hours(left / pph), MUTED);
+			}
+		}
+		else if (RewardPlan.next(plan) == null)
+		{
+			addRow(planRows, "Plan complete!", "", GOOD);
+		}
+		JLabel help = small(html("Tick what you own (found automatically in your bag, gear and bank). ▲ moves a reward up."));
+		help.setBorder(new EmptyBorder(4, 0, 4, 0));
+		planRows.add(help);
+		JButton reset = new JButton("Reset order");
+		reset.setFocusPainted(false);
+		reset.setAlignmentX(Component.LEFT_ALIGNMENT);
+		reset.addActionListener(e -> plugin.resetRewardOrder());
+		planRows.add(reset);
+	}
+
+	private JPanel planRow(RewardPlan.Row r, boolean first)
+	{
+		JPanel row = new JPanel(new BorderLayout(4, 0));
+		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		row.setAlignmentX(Component.LEFT_ALIGNMENT);
+		row.setBorder(new EmptyBorder(1, 0, 1, 0));
+
+		JCheckBox box = new JCheckBox();
+		box.setSelected(r.status == RewardPlan.Status.OWNED);
+		box.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		box.setToolTipText("I own this");
+		box.addActionListener(e -> plugin.toggleOwned(r.reward));
+		row.add(box, BorderLayout.WEST);
+
+		JPanel text = new JPanel();
+		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+		text.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		JLabel name = new JLabel(r.reward.displayName() + "  " + r.reward.cost());
+		name.setFont(FontManager.getRunescapeSmallFont());
+		name.setToolTipText(r.reward.note());
+		JLabel status = new JLabel(statusText(r));
+		status.setFont(FontManager.getRunescapeSmallFont());
+		switch (r.status)
+		{
+			case OWNED:
+				name.setForeground(MUTED);
+				status.setForeground(MUTED);
+				break;
+			case BUY_NOW:
+				name.setForeground(Color.WHITE);
+				status.setForeground(GOOD);
+				break;
+			case LOCKED:
+				name.setForeground(MUTED);
+				status.setForeground(NOW);
+				break;
+			default:
+				name.setForeground(Color.WHITE);
+				status.setForeground(GOLD);
+				break;
+		}
+		text.add(name);
+		text.add(status);
+		row.add(text, BorderLayout.CENTER);
+
+		JButton up = new JButton("▲");
+		up.setFocusPainted(false);
+		up.setMargin(new java.awt.Insets(0, 4, 0, 4));
+		up.setEnabled(!first);
+		up.setToolTipText("Move up");
+		up.addActionListener(e -> plugin.moveRewardUp(r.reward));
+		row.add(up, BorderLayout.EAST);
+		return row;
+	}
+
+	private static String statusText(RewardPlan.Row r)
+	{
+		switch (r.status)
+		{
+			case OWNED:
+				return "Owned";
+			case BUY_NOW:
+				return "Buy now!";
+			case LOCKED:
+				return "Needs " + r.reward.herbloreNeeded() + " Herblore";
+			default:
+				return r.pointsLeft + " pts · " + r.lapsLeft + " laps" + (r.minutesLeft >= 0 ? " · " + hours(r.minutesLeft / 60.0) : "");
+		}
+	}
+
+	private static String hours(double h)
+	{
+		int minutes = (int) Math.ceil(h * 60);
+		return minutes < 60 ? "~" + minutes + "m" : "~" + minutes / 60 + "h " + minutes % 60 + "m";
 	}
 
 	private static String clock(int seconds)
