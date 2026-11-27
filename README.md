@@ -17,6 +17,23 @@ Made by ToadFx.
 
 It never clicks or plays for you. It only shows information and reminders.
 
+## Screenshots
+
+![Tithe Farm Autopilot in action: next-step box, route numbers, session box and side panel](screenshots/overview.png)
+
+| Plant | Water | Harvest |
+|---|---|---|
+| ![Next patch highlighted with route numbers on every patch](screenshots/plant-step.png) | ![Timer pies: yellow needs water, blue is watered](screenshots/water-timers.png) | ![Grown plants outlined green, harvest step](screenshots/harvest.png) |
+| The next patch is highlighted and every patch on your route is numbered. | Timer pies on every plant: yellow needs water, blue is watered. | Grown plants turn green; combo styles replant right after. |
+
+<p>
+  <img src="screenshots/side-panel.png" alt="Side panel with play style, seed picker, points and rewards planner" width="234">
+  &nbsp;&nbsp;
+  <img src="screenshots/session-laps.png" alt="Session stats, last lap grade and recent laps" width="230">
+</p>
+
+The side panel: play style, seed picker, points, the rewards planner, session stats, lap grades and recent laps.
+
 ## Play styles
 
 Every route is from the OSRS Wiki's Tithe Farm strategy tile markers.
