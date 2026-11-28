@@ -43,7 +43,10 @@ import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.Player;
+import net.runelite.api.Scene;
 import net.runelite.api.Skill;
+import net.runelite.api.Tile;
+import net.runelite.api.WorldView;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameObjectDespawned;
 import net.runelite.api.events.GameObjectSpawned;
@@ -174,7 +177,6 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		clientThread.invokeLater(this::rebuildRoute);
 		overlayManager.add(sceneOverlay);
 		overlayManager.add(stepOverlay);
 		overlayManager.add(sessionOverlay);
@@ -192,9 +194,47 @@ public class TitheFarmAutopilotPlugin extends Plugin
 			.build();
 		clientToolbar.addNavigation(navButton);
 		historyLoaded = false;
-		if (client.getGameState() == GameState.LOGGED_IN)
+
+		// Game state belongs to the client thread. If the plugin is turned on mid-session, load the
+		// saved laps and planner and pick up the patches already in the scene.
+		clientThread.invokeLater(() ->
 		{
-			loadHistory();
+			rebuildRoute();
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				loadHistory();
+				scanScene();
+			}
+		});
+	}
+
+	/** Finds patches, the seed table, the sack and barrels that were loaded before the plugin started. */
+	private void scanScene()
+	{
+		WorldView wv = client.getTopLevelWorldView();
+		Scene scene = wv.getScene();
+		if (scene == null)
+		{
+			return;
+		}
+		Tile[][] plane = scene.getTiles()[wv.getPlane()];
+		for (Tile[] column : plane)
+		{
+			for (Tile tile : column)
+			{
+				if (tile == null)
+				{
+					continue;
+				}
+				for (GameObject obj : tile.getGameObjects())
+				{
+					// A 3x3 patch sits on 9 tiles: handle it once, from its south-west tile.
+					if (obj != null && obj.getSceneMinLocation().equals(tile.getSceneLocation()))
+					{
+						onSpawn(obj);
+					}
+				}
+			}
 		}
 	}
 
@@ -207,12 +247,21 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		overlayManager.remove(dangerFlashOverlay);
 		overlayManager.remove(inventoryOverlay);
 		clientToolbar.removeNavigation(navButton);
-		scenePlots.clear();
-		routeObjects = new GameObject[Route.MAX];
+		navButton = null;
+		panel = null;
 		instruction = Instruction.NONE;
 		inFarm = false;
 		nearFarm = false;
-		lastFarmingXp = -1;
+		clientThread.invoke(() ->
+		{
+			scenePlots.clear();
+			routeObjects = new GameObject[Route.MAX];
+			seedTable = null;
+			sack = null;
+			barrels.clear();
+			farm.clear();
+			lastFarmingXp = -1;
+		});
 	}
 
 	// ------------------------------------------------------------------ events
@@ -244,7 +293,11 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	@Subscribe
 	public void onGameObjectSpawned(GameObjectSpawned e)
 	{
-		GameObject obj = e.getGameObject();
+		onSpawn(e.getGameObject());
+	}
+
+	private void onSpawn(GameObject obj)
+	{
 		int id = obj.getId();
 		if (PlotIds.isPlot(id))
 		{
@@ -258,7 +311,7 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		{
 			sack = obj;
 		}
-		else if (Ids.isBarrel(id))
+		else if (Ids.isBarrel(id) && !barrels.contains(obj))
 		{
 			barrels.add(obj);
 		}
@@ -697,11 +750,15 @@ public class TitheFarmAutopilotPlugin extends Plugin
 		configManager.setRSProfileConfiguration(TitheFarmAutopilotConfig.GROUP, KEY_HISTORY, sb.toString());
 	}
 
+	/** From the side panel (Swing thread): the reset happens on the client thread. */
 	public void resetSession()
 	{
-		session.reset(0);
-		warnedGoal = false;
-		refreshPanel();
+		clientThread.invoke(() ->
+		{
+			session.reset(0);
+			warnedGoal = false;
+			refreshPanel();
+		});
 	}
 
 	private void refreshPanel()
@@ -742,29 +799,38 @@ public class TitheFarmAutopilotPlugin extends Plugin
 	/** Ticks a reward on or off by hand (auto-weed can't be seen, and items can be dropped). */
 	public void toggleOwned(Reward r)
 	{
-		if (!owned.remove(r))
+		clientThread.invoke(() ->
 		{
-			owned.add(r);
-		}
-		saveRewards();
-		updateRewardPlan();
-		refreshPanel();
+			if (!owned.remove(r))
+			{
+				owned.add(r);
+			}
+			saveRewards();
+			updateRewardPlan();
+			refreshPanel();
+		});
 	}
 
 	public void moveRewardUp(Reward r)
 	{
-		rewardOrder = RewardPlan.moveUp(rewardOrder, r);
-		saveRewards();
-		updateRewardPlan();
-		refreshPanel();
+		clientThread.invoke(() ->
+		{
+			rewardOrder = RewardPlan.moveUp(rewardOrder, r);
+			saveRewards();
+			updateRewardPlan();
+			refreshPanel();
+		});
 	}
 
 	public void resetRewardOrder()
 	{
-		rewardOrder = RewardPlan.DEFAULT_ORDER;
-		saveRewards();
-		updateRewardPlan();
-		refreshPanel();
+		clientThread.invoke(() ->
+		{
+			rewardOrder = RewardPlan.DEFAULT_ORDER;
+			saveRewards();
+			updateRewardPlan();
+			refreshPanel();
+		});
 	}
 
 	private void saveRewards()

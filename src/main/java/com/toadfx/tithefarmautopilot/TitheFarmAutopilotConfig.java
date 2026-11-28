@@ -27,6 +27,9 @@ public interface TitheFarmAutopilotConfig extends Config
 	@ConfigSection(name = "Colours", description = "Overlay colours", position = 3, closedByDefault = true)
 	String colourSection = "colours";
 
+	@ConfigSection(name = "Side panel", description = "Side panel options", position = 4)
+	String panelSection = "sidePanel";
+
 	// ---------------------------------------------------------------- style
 
 	@ConfigItem(keyName = "playStyle", name = "Play style", position = 0, section = styleSection,
@@ -211,7 +214,7 @@ public interface TitheFarmAutopilotConfig extends Config
 		return new Color(255, 30, 30, 70);
 	}
 
-	@ConfigItem(keyName = "showSocials", name = "Show channel buttons", position = 7, section = colourSection,
+	@ConfigItem(keyName = "showSocials", name = "Show channel buttons", position = 0, section = panelSection,
 		description = "ToadFx's channel buttons at the bottom of the side panel (needs a plugin restart)")
 	default boolean showSocials()
 	{

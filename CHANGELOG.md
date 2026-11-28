@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 (Nov 27, 2026)
+- Startup work (saved laps, planner, route) now runs on the client thread, and turning the plugin
+  on inside the farm picks up the patches, sack, seed table and barrels already there.
+- Shutdown clears all game state on the client thread and drops the panel and sidebar button.
+- Side panel buttons (reset session, planner tick boxes, move up, reset order) hand their work to
+  the client thread instead of changing state from Swing.
+- "Show channel buttons" moved to its own Side panel section (same setting, nothing to redo).
+
 ## 1.2.0 (Nov 26, 2026)
 - All the wiki's advanced methods: Combo 20, 23x, 24x, 25x easy, 25x4, 25x recursive, 24x combo and
   Staggered (experimental).
